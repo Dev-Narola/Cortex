@@ -2,7 +2,7 @@
 
 ## Production after the 2026-10-18 deploy
 
-https://13-60-95-116.sslip.io · commit on `.last-good-tag` · API 1 worker · arq worker (KG in-process) ·
+https://<your-server> · commit on `.last-good-tag` · API 1 worker · arq worker (KG in-process) ·
 nightly backup 02:15 UTC (local + S3) · TLS renewal Mondays 03:40 UTC · smoke: `scripts/smoke_e2e.py`.
 D1–D8 done; D7 (CD) needs the repo secrets listed in `.github/workflows/deploy.yml`.
 
@@ -11,7 +11,7 @@ D1–D8 done; D7 (CD) needs the repo secrets listed in `.github/workflows/deploy
 | Item | State |
 |---|---|
 | Host | 1 × EC2, eu-north-1, Ubuntu 26.04, 2 vCPU, 908 MB RAM, 3 GB swap, 15 GB disk (80 % used) |
-| Public endpoint | `http://13.60.95.116` (nginx :80). **No TLS, no DNS name** |
+| Public endpoint | `http://<your-server>` (nginx :80). **No TLS, no DNS name** |
 | Stack | `docker compose -f /opt/cortex/Cortex/docker/docker-compose.prod.yml`: nginx, api (2 uvicorn workers), arq worker, pgvector/pg16, redis 7 |
 | Image | `ghcr.io/cortex/cortex:latest`, **built on the host** (not pulled from a registry) |
 | Code | `/opt/cortex` git checkout at `a76d4ee` (behind `main`) + 5 uncommitted hotfixes |
@@ -31,7 +31,7 @@ The PRD/blueprint choice (self-managed EC2 + Postgres, compose) stays. Nothing h
 | D3 | Deploy `fix/production-recovery` (after CI green): `git pull`, `docker compose build`, `up -d api worker` | medium | yes |
 | D4 | Migration: embedding column → `halfvec(2048)` (**clears the 109 existing vectors**, already unusable since their model was retired), then re-embed the 3 documents | medium; data is regenerable | **yes (destructive to vectors)** |
 | D5 | Nightly backup cron: `pg_dump -Fc` → `s3://<bucket>/backups/` with 14-day retention | low | yes |
-| D6 | TLS: certbot + nginx :443, HTTP→HTTPS redirect. Needs a hostname (your domain, or a free `13-60-95-116.sslip.io`) | low | yes + hostname choice |
+| D6 | TLS: certbot + nginx :443, HTTP→HTTPS redirect. Needs a hostname (your domain, or a free `<your-server>.sslip.io`) | low | yes + hostname choice |
 | D7 | CD: GitHub Actions job that SSHes to the host and runs `scripts/deploy.sh` after CI passes on `main` (needs repo secrets `DEPLOY_HOST`, `DEPLOY_SSH_KEY`) | low | yes + you add secrets |
 | D8 | Disk: `docker image prune` / builder cache prune (≈3.5 GB reclaimable) | low | yes |
 

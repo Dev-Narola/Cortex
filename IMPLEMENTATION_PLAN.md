@@ -4,7 +4,7 @@ Branch: `fix/production-recovery` (from `main` @ `fe68d2c`, tag `pre-audit-2026-
 Constraint: the developer machine is weak. No local Docker stacks. Local = code + targeted unit tests;
 integration tests run in GitHub Actions (pgvector service); live verification on the EC2 host.
 
-Issue IDs refer to PROJECT_AUDIT.md.
+Issue IDs refer to the project audit, which is kept outside this repository.
 
 ## Phase Alpha — make the core work end to end
 

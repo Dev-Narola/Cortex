@@ -5,7 +5,7 @@ name: Deploy
 # (Settings -> Environments -> production -> Required reviewers).
 #
 # Repository secrets (Settings -> Secrets and variables -> Actions):
-#   DEPLOY_HOST         e.g. 13.60.95.116
+#   DEPLOY_HOST         your server address
 #   DEPLOY_USER         e.g. ubuntu
 #   DEPLOY_SSH_KEY      private key allowed to SSH to the host (deploy-only key)
 #   DEPLOY_KNOWN_HOSTS  output of: ssh-keyscan -t ed25519 <host>

@@ -1,6 +1,6 @@
 # Cortex frontend — audit (2026-10-18)
 
-Backend contract source of truth: live OpenAPI at `https://13-60-95-116.sslip.io/openapi.json`
+Backend contract source of truth: live OpenAPI at `https://<your-server>/openapi.json`
 (commit `745e7b7`).
 
 ## Architecture found

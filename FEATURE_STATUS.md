@@ -2,7 +2,7 @@
 
 Legend: ✅ implemented and tested · 🟡 partial · ❌ missing · ⏳ not yet verified in production.
 "Tests" = local suite (949 passed, 77.2 % coverage) unless marked *live* (Postgres/pgvector in CI).
-Production (https://13-60-95-116.sslip.io) runs this branch since 2026-10-18; ✅ in the Prod column
+Production (https://<your-server>) runs this branch since 2026-10-18; ✅ in the Prod column
 means verified there by `scripts/smoke_e2e.py` (16/16 checks over HTTPS/WSS, 2026-10-18 09:45 UTC).
 
 | ID | Requirement | Code (branch `fix/production-recovery`) | Tests | Prod |
@@ -29,7 +29,7 @@ means verified there by `scripts/smoke_e2e.py` (16/16 checks over HTTPS/WSS, 202
 
 | Area | Status |
 |---|---|
-| TLS in transit | ✅ Let's Encrypt on 13-60-95-116.sslip.io, TLS 1.3, HSTS, HTTP→HTTPS 308; weekly renewal cron |
+| TLS in transit | ✅ Let's Encrypt on <your-server>.sslip.io, TLS 1.3, HSTS, HTTP→HTTPS 308; weekly renewal cron |
 | Encryption at rest | 🟡 S3 SSE + backup SSE in code; EBS encryption unverified (no AWS console access) |
 | Health checks | ✅ `/health`, `/health/live`, `/health/ready` (time-bounded) |
 | Backups / restore | ✅ nightly pg_dump (verified) + S3 off-host copy; restore drill not yet run |

@@ -1,7 +1,7 @@
 """
 End-to-end smoke test against a running deployment (no local stack needed).
 
-    python scripts/smoke_e2e.py https://13-60-95-116.sslip.io
+    python scripts/smoke_e2e.py https://<your-server>
 
 Creates a throwaway tenant (slug smoke-<random>) and exercises the PRD core:
 register -> upload -> indexed -> hybrid search (+rerank) -> streamed chat
