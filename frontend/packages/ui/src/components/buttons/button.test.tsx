@@ -1,11 +1,3 @@
-/**
- * Button tests — minimum spec from F1 Part 2.
- *
- * Covers: renders, variant rendering, disabled state,
- * keyboard interaction, ref forwarding, accessibility
- * attributes.
- */
-
 import "@testing-library/jest-dom/vitest"
 import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
@@ -24,7 +16,7 @@ describe("Button", () => {
     render(<Button>Save</Button>)
     const btn = screen.getByRole("button")
     expect(btn.className).toMatch(/bg-primary/)
-    expect(btn.className).toMatch(/h-10/)
+    expect(btn.className).toMatch(/h-9/)
   })
 
   it("renders the `destructive` variant", () => {

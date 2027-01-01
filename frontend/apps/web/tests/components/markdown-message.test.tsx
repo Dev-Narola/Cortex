@@ -4,8 +4,8 @@ import { describe, expect, it } from "vitest"
 import { MarkdownMessage, linkCitations } from "@/components/chat/MarkdownMessage"
 
 const citations = [
-  { id: "c1", index: 1, documentTitle: "Platform guide" },
-  { id: "c2", index: 2, documentTitle: "Runbook" },
+  { index: 1, documentTitle: "Platform guide" },
+  { index: 2, documentTitle: "Runbook" },
 ]
 
 describe("linkCitations", () => {
@@ -21,7 +21,14 @@ describe("linkCitations", () => {
     )
   })
 
+  it("links neighbours and groups, and keeps the punctuation with the number", () => {
+    expect(linkCitations("A [1][2]. B [1, 2], C")).toBe(
+      "A [1](#cite-1)[2.](#cite-2) B [1](#cite-1)[2,](#cite-2) C",
+    )
+  })
+
   it("leaves code and real Markdown links alone", () => {
+    expect(linkCitations("[1](https://x.dev) [1][ref]")).toBe("[1](https://x.dev) [1][ref]")
     expect(linkCitations("use `arr[1]` and [docs](https://x.dev)")).toBe(
       "use `arr[1]` and [docs](https://x.dev)",
     )
@@ -37,19 +44,18 @@ describe("MarkdownMessage", () => {
     expect(screen.getByText("Parse").tagName).toBe("STRONG")
   })
 
-  it("turns known citation markers into source chips", () => {
+  it("turns known citation markers into buttons", () => {
     render(
       <MarkdownMessage
         content="Hybrid search uses RRF [1] and a reranker 【2】."
         citations={citations}
       />,
     )
-    expect(
-      screen.getByRole("button", { name: "View source citation 1, Platform guide" }),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByRole("button", { name: "View source citation 2, Runbook" }),
-    ).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Source 1: Platform guide" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Source 2: Runbook" })).toBeInTheDocument()
+    expect(screen.getByText(/Hybrid search/)).toHaveTextContent(
+      "Hybrid search uses RRF 1 and a reranker 2.",
+    )
   })
 
   it("never invents a source for a marker without a citation", () => {

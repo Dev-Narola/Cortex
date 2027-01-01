@@ -1,243 +1,107 @@
-/**
- * KG → Graph adapter — F6 Part 2.
- *
- * Pins the API → rendering translation. The
- * adapter is the single place the rendering
- * types meet the API contract, so any change
- * in the backend shape ripples here.
- */
+/** From API responses to the nodes and edges that are drawn. */
 
 import { describe, expect, it } from "vitest"
 
-import { searchToGraph, toGraph } from "@/components/graph"
-import type { KGEntity, KGSearchResponse } from "@/types/kg"
+import { searchToGraph, toGraph } from "@/components/graph/kg-to-graph"
+import type { KGSearchResponse } from "@/types/kg"
 
-const rootEntity: KGEntity = {
-  id: "root",
-  tenant_id: "t1",
-  name: "Root",
-  entity_type: "concept",
-  description: "Root entity",
-  properties: {},
-  canonical_id: null,
-  source_chunk_id: "c1",
-  created_at: "",
-  updated_at: "",
+function entity(id: string, type = "concept") {
+  return {
+    id,
+    name: `Entity ${id}`,
+    entity_type: type,
+    description: "",
+    canonical_id: null,
+    source_chunk_id: null,
+  }
 }
 
-const neighborA: KGEntity = {
-  id: "a",
-  tenant_id: "t1",
-  name: "A",
-  entity_type: "concept",
-  description: "A description",
-  properties: {},
-  canonical_id: null,
-  source_chunk_id: "c2",
-  created_at: "",
+function relation(id: string, source: string, target: string) {
+  return {
+    id,
+    source_entity_id: source,
+    target_entity_id: target,
+    relationship_type: "uses",
+    confidence: 0.9,
+    source_chunk_id: null,
+  }
 }
 
-describe("toGraph (entity-rooted)", () => {
-  it("returns nodes for the root + every neighbor, dropping relations referencing unknown nodes", () => {
-    const graph = toGraph({
-      root: rootEntity,
-      relations: [
-        {
-          id: "r1",
-          tenant_id: "t1",
-          source_entity_id: "root",
-          target_entity_id: "a",
-          relationship_type: "uses",
-          confidence: 0.9,
-          properties: {},
-          source_chunk_id: "c1",
-          created_at: "",
-        },
-        // Dropped — endpoint "ghost" not in the
-        // neighbor list.
-        {
-          id: "r2",
-          tenant_id: "t1",
-          source_entity_id: "root",
-          target_entity_id: "ghost",
-          relationship_type: "uses",
-          confidence: 0.5,
-          properties: {},
-          source_chunk_id: null,
-          created_at: "",
-        },
-      ],
-      neighbors: [
-        {
-          id: "a",
-          name: "A",
-          entity_type: "concept",
-          description: "A description",
-          canonical_id: null,
-          source_chunk_id: "c2",
-        },
-      ],
+function response(
+  ids: string[],
+  relationships: KGSearchResponse["relationships"] = [],
+): KGSearchResponse {
+  return { query: "", entities: ids.map((id) => entity(id)), relationships }
+}
+
+describe("toGraph", () => {
+  it("puts the entity in the middle and its neighbours around it", () => {
+    const { nodes, edges } = toGraph({
+      root: entity("root", "person"),
+      relations: [relation("r1", "root", "a")],
+      neighbors: [entity("a"), entity("b")],
     })
-    expect(graph.nodes.map((n) => n.id).sort()).toEqual(["a", "root"])
-    expect(graph.edges.map((e) => e.id).sort()).toEqual(["r1"])
+    expect(nodes[0]).toEqual({
+      id: "root",
+      label: "Entity root",
+      type: "person",
+      position: [0, 0, 0],
+    })
+    for (const { position } of nodes.slice(1)) {
+      expect(Math.hypot(...position)).toBeGreaterThan(0.5)
+    }
+    expect(edges).toEqual([{ id: "r1", source: "root", target: "a", relationType: "uses" }])
   })
 
-  it("preserves backend metadata on every node (canonical_id + source_chunk_id)", () => {
-    const graph = toGraph({
-      root: { ...rootEntity, canonical_id: "primary-id" },
+  it("draws the entity once when it is also among its neighbours", () => {
+    const { nodes } = toGraph({
+      root: entity("root"),
       relations: [],
-      neighbors: [],
+      neighbors: [entity("root"), entity("a")],
     })
-    const root = graph.nodes.find((n) => n.id === "root")
-    expect(root?.metadata?.canonicalId).toBe("primary-id")
-    expect(root?.metadata?.sourceChunkId).toBe("c1")
-    expect(root?.metadata?.entityType).toBe("concept")
-    expect(root?.metadata?.description).toBe("Root entity")
+    expect(nodes.map((n) => n.id)).toEqual(["root", "a"])
   })
 
-  it("preserves confidence on every edge", () => {
-    const graph = toGraph({
-      root: rootEntity,
-      relations: [
-        {
-          id: "r1",
-          tenant_id: "t1",
-          source_entity_id: "root",
-          target_entity_id: "a",
-          relationship_type: "uses",
-          confidence: 0.123,
-          properties: {},
-          source_chunk_id: null,
-          created_at: "",
-        },
-      ],
-      neighbors: [neighborA],
+  it("leaves out relations to entities that were not loaded", () => {
+    const { edges } = toGraph({
+      root: entity("root"),
+      relations: [relation("r1", "root", "a"), relation("r2", "root", "ghost")],
+      neighbors: [entity("a")],
     })
-    const edge = graph.edges.find((e) => e.id === "r1")
-    expect(edge?.metadata?.confidence).toBe(0.123)
-    expect(edge?.metadata?.sourceChunkId).toBeNull()
-    expect(edge?.metadata?.relationshipType).toBe("uses")
+    expect(edges.map((e) => e.id)).toEqual(["r1"])
   })
 
-  it("places the root at the origin (position [0,0,0])", () => {
-    const graph = toGraph({
-      root: rootEntity,
-      relations: [],
-      neighbors: [neighborA],
-    })
-    const root = graph.nodes.find((n) => n.id === "root")
-    expect(root?.position).toEqual([0, 0, 0])
-  })
-
-  it("places neighbors in a radial spread (non-zero position)", () => {
-    const graph = toGraph({
-      root: rootEntity,
-      relations: [],
-      neighbors: [neighborA],
-    })
-    const a = graph.nodes.find((n) => n.id === "a")
-    expect(a?.position).not.toEqual([0, 0, 0])
-  })
-
-  it("deduplicates the root appearing in both the entity and the neighbors list", () => {
-    const graph = toGraph({
-      root: rootEntity,
-      relations: [],
-      neighbors: [
-        {
-          id: "root",
-          name: "Root (dup)",
-          entity_type: "concept",
-          description: "",
-          canonical_id: null,
-          source_chunk_id: null,
-        },
-      ],
-    })
-    expect(graph.nodes).toHaveLength(1)
-    expect(graph.nodes[0]?.id).toBe("root")
+  it("gives the same places for the same entities, in any order", () => {
+    const places = (...ids: string[]) => {
+      const { nodes } = toGraph({
+        root: entity("root"),
+        relations: [],
+        neighbors: ids.map((id) => entity(id)),
+      })
+      return Object.fromEntries(nodes.map((n) => [n.id, n.position]))
+    }
+    expect(places("a", "b", "c")).toEqual(places("c", "a", "b"))
   })
 })
 
 describe("searchToGraph", () => {
-  it("maps a search response into a graph with the matching entities + relations", () => {
-    const response: KGSearchResponse = {
-      query: "test",
-      entities: [
-        {
-          id: "e1",
-          name: "E1",
-          entity_type: "concept",
-          description: "",
-          canonical_id: null,
-          source_chunk_id: null,
-        },
-        {
-          id: "e2",
-          name: "E2",
-          entity_type: "concept",
-          description: "",
-          canonical_id: null,
-          source_chunk_id: null,
-        },
-      ],
-      relationships: [
-        {
-          id: "r1",
-          source_entity_id: "e1",
-          target_entity_id: "e2",
-          relationship_type: "uses",
-          confidence: 0.5,
-          source_chunk_id: null,
-        },
-      ],
-    }
-    const graph = searchToGraph(response)
-    expect(graph.nodes).toHaveLength(2)
-    expect(graph.edges).toHaveLength(1)
+  it("puts the best connected entity nearest to the middle", () => {
+    const { nodes } = searchToGraph(
+      response(["a", "b", "hub"], [relation("r1", "a", "hub"), relation("r2", "b", "hub")]),
+    )
+    expect(nodes[0]?.id).toBe("hub")
   })
 
-  it("drops relations whose endpoints aren't in the search entities", () => {
-    const response: KGSearchResponse = {
-      query: "test",
-      entities: [
-        {
-          id: "e1",
-          name: "E1",
-          entity_type: "concept",
-          description: "",
-          canonical_id: null,
-          source_chunk_id: null,
-        },
-      ],
-      relationships: [
-        {
-          id: "r1",
-          source_entity_id: "e1",
-          target_entity_id: "missing",
-          relationship_type: "uses",
-          confidence: 0.5,
-          source_chunk_id: null,
-        },
-      ],
-    }
-    const graph = searchToGraph(response)
-    expect(graph.edges).toHaveLength(0)
+  it("leaves out relations whose ends are not in the response", () => {
+    expect(searchToGraph(response(["a"], [relation("r1", "a", "missing")])).edges).toEqual([])
   })
-})
 
-describe("adapter determinism", () => {
-  it("produces the same layout for the same entity set across calls", () => {
-    const a = toGraph({
-      root: rootEntity,
-      relations: [],
-      neighbors: [neighborA],
-    })
-    const b = toGraph({
-      root: rootEntity,
-      relations: [],
-      neighbors: [neighborA],
-    })
-    expect(a.nodes.map((n) => n.position)).toEqual(b.nodes.map((n) => n.position))
+  it("keeps a large graph inside the view of the camera", () => {
+    const { nodes } = searchToGraph(response(Array.from({ length: 1000 }, (_, i) => `n${i}`)))
+    for (const { position } of nodes) expect(Math.hypot(...position)).toBeLessThanOrEqual(16.1)
+  })
+
+  it("draws nothing for an empty response", () => {
+    expect(searchToGraph(response([]))).toEqual({ nodes: [], edges: [] })
   })
 })

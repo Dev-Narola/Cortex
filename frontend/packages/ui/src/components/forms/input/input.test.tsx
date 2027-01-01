@@ -1,14 +1,5 @@
-/**
- * Input tests — minimum spec from F1 Part 2.
- *
- * Covers: renders, variant rendering (state), disabled,
- * readOnly, error / aria-invalid, ref forwarding, prefix
- * + suffix + clearable slots.
- */
-
 import "@testing-library/jest-dom/vitest"
 import { render, screen } from "@testing-library/react"
-import userEvent from "@testing-library/user-event"
 import { createRef } from "react"
 import { describe, expect, it } from "vitest"
 
@@ -64,12 +55,14 @@ describe("Input", () => {
     expect(screen.getByTestId("suffix")).toBeInTheDocument()
   })
 
-  it("shows a clear button when `clearable` and the value is non-empty", async () => {
-    render(<Input clearable aria-label="Email" defaultValue="hello" />)
-    const clearBtn = screen.getByRole("button", { name: "Clear" })
-    expect(clearBtn).toBeInTheDocument()
-    await userEvent.click(clearBtn)
-    expect(screen.getByLabelText("Email")).toHaveValue("")
+  it("points to the description it is given, and adds no element with the same id", () => {
+    render(
+      <>
+        <Input aria-label="Email" aria-describedby="hint" />
+        <p id="hint">Your work address</p>
+      </>,
+    )
+    expect(screen.getByLabelText("Email")).toHaveAccessibleDescription("Your work address")
   })
 
   it("forwards ref to the underlying input", () => {

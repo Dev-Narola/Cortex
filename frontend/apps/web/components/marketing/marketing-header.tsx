@@ -1,116 +1,104 @@
 "use client"
 
-/**
- * MarketingHeader — the public site
- * navigation.
- *
- * **F8 Part 1.** The header is restrained:
- * brand wordmark on the left, the public
- * CTAs on the right. The spec says the
- * marketing site should not expose
- * authenticated workspace navigation —
- * this is a *public* header, not a
- * workspace nav.
- *
- * **Theme.** The marketing layout owns
- * the light palette; the header inherits
- * it via the surrounding container
- * (verified via the `(marketing)/layout.tsx`
- * `data-theme="light"` attribute).
- *
- * **No workspace links.** No "Dashboard",
- * "Documents", "Settings" — those belong
- * to the `(app)` route group's
- * `SidebarNav` (F0). The marketing header
- * only exposes routes that make sense
- * without an auth context.
- *
- * **Future section anchors.** The "Product"
- * / "How it works" / "Technology" links
- * target the in-page section anchors
- * (`#product`, etc.). Those sections are
- * built in F8 Parts 2–5; until then the
- * links gracefully scroll to the top of
- * the page. This is intentional — the
- * spec says "Don't leave broken links",
- * but a section anchor to a not-yet-built
- * section is not a "broken link" in the
- * 404 sense; it just scrolls to the
- * top of the page.
- *
- * **Responsive.** Mobile collapses the
- * nav into a simple stack of links.
- * F9 owns the comprehensive responsive
- * pass; F8 Part 1 lays the structural
- * foundation.
- */
 import Link from "next/link"
+import { useRef } from "react"
 
-import { Button, Container, Logo } from "@cortex/ui"
+import {
+  Button,
+  Container,
+  Drawer,
+  DrawerBody,
+  DrawerClose,
+  DrawerContent,
+  DrawerHeader,
+  DrawerTitle,
+  DrawerTrigger,
+  Icon,
+  Logo,
+} from "@cortex/ui"
 
-import { MARKETING_CTA_CLICKED, track } from "@/lib/analytics"
+import { SECTION_LINKS } from "./links"
 
-const NAV_LINKS = [
-  { href: "#product", label: "Product" },
-  { href: "#hybrid-search", label: "How it works" },
-  { href: "#citations", label: "Trust" },
-] as const
+const MENU_LINK =
+  "flex min-h-12 items-center text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 
 export function MarketingHeader() {
+  const followedLink = useRef(false)
+
   return (
-    <header
-      className="sticky top-0 z-30 border-b border-border/60 bg-background/70 backdrop-blur supports-[backdrop-filter]:bg-background/50"
-      data-testid="marketing-header"
-    >
-      <Container
-        size="lg"
-        className="flex flex-col items-stretch gap-3 py-3 md:flex-row md:items-center md:justify-between md:gap-6 md:py-4"
-      >
+    <header className="border-b border-border" data-testid="marketing-header">
+      <Container size="xl" className="flex h-16 items-center gap-2">
         <Link
           href="/"
-          aria-label="Cortex — home"
-          className="flex items-center rounded-md text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          aria-label="Cortex home"
+          className="mr-auto inline-flex min-h-11 items-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <Logo size="md" />
         </Link>
 
-        <nav
-          aria-label="Marketing navigation"
-          className="order-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-muted-foreground md:order-2"
-        >
-          {NAV_LINKS.map((l) => (
+        <nav aria-label="Marketing navigation" className="mr-6 hidden gap-8 text-sm md:flex">
+          {SECTION_LINKS.map((l) => (
             <a
               key={l.href}
               href={l.href}
-              className="rounded-sm transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="inline-flex min-h-11 items-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               {l.label}
             </a>
           ))}
         </nav>
 
-        <div className="order-2 flex items-center justify-end gap-2 md:order-3">
-          <Button asChild variant="ghost" size="sm" className="hidden sm:inline-flex">
-            <Link
-              href="/login"
-              onClick={() => {
-                track(MARKETING_CTA_CLICKED, { location: "header_login" })
-              }}
-            >
-              Log in
-            </Link>
-          </Button>
-          <Button asChild size="sm">
-            <Link
-              href="/register"
-              onClick={() => {
-                track(MARKETING_CTA_CLICKED, { location: "header" })
-              }}
-            >
-              Get started
-            </Link>
-          </Button>
-        </div>
+        <Button asChild variant="ghost" className="hidden md:inline-flex">
+          <Link href="/login">Log in</Link>
+        </Button>
+        <Button asChild>
+          <Link href="/register">Get started</Link>
+        </Button>
+
+        <Drawer>
+          <DrawerTrigger asChild>
+            <Button variant="ghost" size="icon" aria-label="Open menu" className="md:hidden">
+              <Icon name="Menu" />
+            </Button>
+          </DrawerTrigger>
+          <DrawerContent
+            aria-describedby={undefined}
+            onCloseAutoFocus={(e) => {
+              // Focus going back to the button would scroll the page away from the section.
+              if (followedLink.current) e.preventDefault()
+              followedLink.current = false
+            }}
+          >
+            <DrawerHeader className="flex-row items-center justify-between space-y-0">
+              <DrawerTitle>Menu</DrawerTitle>
+              <DrawerClose asChild>
+                <Button variant="ghost" size="icon" aria-label="Close menu">
+                  <Icon name="X" />
+                </Button>
+              </DrawerClose>
+            </DrawerHeader>
+            <DrawerBody>
+              <nav aria-label="Menu" className="flex flex-col divide-y divide-divider">
+                {SECTION_LINKS.map((l) => (
+                  <DrawerClose asChild key={l.href}>
+                    <a
+                      href={l.href}
+                      onClick={() => {
+                        followedLink.current = true
+                      }}
+                      className={MENU_LINK}
+                    >
+                      {l.label}
+                    </a>
+                  </DrawerClose>
+                ))}
+                <Link href="/login" className={MENU_LINK}>
+                  Log in
+                </Link>
+              </nav>
+            </DrawerBody>
+          </DrawerContent>
+        </Drawer>
       </Container>
     </header>
   )

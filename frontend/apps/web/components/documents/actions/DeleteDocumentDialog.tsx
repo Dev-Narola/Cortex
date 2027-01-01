@@ -1,29 +1,8 @@
-/**
- * DeleteDocumentDialog — the confirmation dialog
- * for document deletion.
- *
- * **F3 Part 3 (Task 28).** Wraps the F1 `Dialog` +
- * a small "Delete document?" copy. Owns the delete
- * mutation + the success / error toasts. Returns
- * the user to the list (closes the detail drawer)
- * after a successful delete.
- *
- * **Controlled.** The parent controls `open` /
- * `onOpenChange`. The parent is also responsible
- * for closing the detail drawer on success; this
- * component fires `onDeleted` so the parent can do
- * that.
- *
- * **No optimistic delete.** Deletion is irreversible
- * on the backend; we wait for the 2xx before letting
- * the parent close the drawer. The mutation also
- * invalidates the `["documents"]` query so the table
- * drops the row on the next refetch.
- */
+/** Asks before a document is deleted. The list changes only after the server confirms it. */
 
 "use client"
 
-import { type ReactNode, useState } from "react"
+import type { ReactNode } from "react"
 
 import {
   Button,
@@ -33,11 +12,11 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  Icon,
   toast,
 } from "@cortex/ui"
 
-import { useDeleteDocument, useInvalidateDocuments } from "@/hooks/documents"
+import { useDeleteDocument } from "@/hooks/documents"
+import { toFrontendError } from "@/lib/http/errors"
 
 export interface DeleteDocumentDialogProps {
   open: boolean
@@ -55,37 +34,21 @@ export function DeleteDocumentDialog({
   documentTitle,
   onDeleted,
 }: DeleteDocumentDialogProps): ReactNode {
-  const [submitting, setSubmitting] = useState(false)
-  const deleteMutation = useDeleteDocument()
-  const invalidate = useInvalidateDocuments()
+  const deletion = useDeleteDocument()
+  const submitting = deletion.isPending
 
   async function onConfirm() {
-    if (submitting) return
-    setSubmitting(true)
-    const pending = toast({
-      title: "Deleting document…",
-      description: documentTitle,
-    })
     try {
-      await deleteMutation.mutateAsync({ id: documentId })
-      pending.dismiss()
-      toast({
-        title: "Document deleted",
-        description: documentTitle,
-        variant: "success",
-      })
-      await invalidate()
+      await deletion.mutateAsync(documentId)
+      toast({ title: "Document deleted", description: documentTitle, variant: "success" })
       onDeleted?.()
       onOpenChange(false)
     } catch (err) {
-      pending.dismiss()
       toast({
-        title: "Delete failed",
-        description: err instanceof Error ? err.message : "Try again.",
+        title: "Couldn't delete the document",
+        description: toFrontendError(err).message,
         variant: "destructive",
       })
-    } finally {
-      setSubmitting(false)
     }
   }
 
@@ -93,45 +56,23 @@ export function DeleteDocumentDialog({
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (submitting) return
-        onOpenChange(next)
+        if (!submitting) onOpenChange(next)
       }}
     >
       <DialogContent size="sm">
         <DialogHeader>
           <DialogTitle>Delete document?</DialogTitle>
-          <DialogDescription>
-            <span className="font-medium text-foreground">{documentTitle}</span> will be removed
-            from your workspace. This action cannot be undone.
+          <DialogDescription className="break-words">
+            <span className="font-medium text-foreground">{documentTitle}</span> will be removed for
+            everyone in the workspace. This action cannot be undone.
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>
-          <Button
-            type="button"
-            variant="ghost"
-            onClick={() => onOpenChange(false)}
-            disabled={submitting}
-          >
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={submitting}>
             Cancel
           </Button>
-          <Button
-            type="button"
-            variant="destructive"
-            onClick={onConfirm}
-            disabled={submitting}
-            data-loading={submitting || undefined}
-          >
-            {submitting ? (
-              <>
-                <Icon name="Loader" className="h-3.5 w-3.5 animate-spin" />
-                <span>Deleting…</span>
-              </>
-            ) : (
-              <>
-                <Icon name="Trash" className="h-3.5 w-3.5" />
-                <span>Delete</span>
-              </>
-            )}
+          <Button variant="destructive" onClick={onConfirm} disabled={submitting}>
+            {submitting ? "Deleting…" : "Delete"}
           </Button>
         </DialogFooter>
       </DialogContent>

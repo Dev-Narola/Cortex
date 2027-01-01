@@ -1,43 +1,20 @@
-/**
- * FileUploadTab — drag-and-drop + click-to-browse
- * for the document upload modal.
- *
- * **F3 Part 3 (Task 22).** Renders the file input
- * (hidden), a drop zone, and the chosen-file summary.
- * Validation is owned by `lib/documents/upload.schema`
- * — this component just captures a `File` and bubbles
- * the validation result up via the `onChange` callback.
- *
- * **Accessibility.** The drop zone is a real button
- * (not a div with onClick) so keyboard users can
- * activate it with Enter / Space. The native file
- * input is the actual control; the drop zone is a
- * styled label around it.
- *
- * **Drag & drop.** The hidden `<input type="file">`
- * is the source of truth (so the OS picker + drag
- * paths produce the same `File` object). We also
- * listen for `drop` on the wrapper so the visual
- * state matches the input.
- */
+/** Picks one file, by dropping it or from the file dialog. The upload dialog validates it. */
 
 "use client"
 
 import { type ChangeEvent, type DragEvent, type ReactNode, useId, useRef, useState } from "react"
 
-import { Button, Icon } from "@cortex/ui"
+import { Button, Icon, cn } from "@cortex/ui"
 
 import { ALLOWED_EXTENSIONS, MAX_FILE_SIZE_LABEL } from "@/lib/documents/upload.schema"
 
 export interface FileUploadTabProps {
-  /** The currently selected file (controlled). */
   file: File | null
-  /** Fired whenever the user picks a new file. */
   onChange: (file: File | null) => void
-  /** Disable the input (during a submit). */
   disabled?: boolean
 }
 
+// 1,024-based like the limit, so a file at the limit reads "10.0 MB".
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
@@ -50,8 +27,7 @@ export function FileUploadTab({ file, onChange, disabled }: FileUploadTabProps):
   const [isDragging, setIsDragging] = useState(false)
 
   function handleInputChange(e: ChangeEvent<HTMLInputElement>) {
-    const next = e.currentTarget.files?.[0] ?? null
-    onChange(next)
+    onChange(e.currentTarget.files?.[0] ?? null)
   }
 
   function handleDrop(e: DragEvent<HTMLLabelElement>) {
@@ -63,7 +39,7 @@ export function FileUploadTab({ file, onChange, disabled }: FileUploadTabProps):
   }
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-4">
       <label
         htmlFor={inputId}
         onDragOver={(e) => {
@@ -72,22 +48,19 @@ export function FileUploadTab({ file, onChange, disabled }: FileUploadTabProps):
         }}
         onDragLeave={() => setIsDragging(false)}
         onDrop={handleDrop}
-        className={`flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-dashed bg-muted/30 px-6 py-10 text-center transition-colors ${isDragging ? "border-ember-500 bg-ember-500/5" : "border-border hover:bg-muted/50"}${disabled ? " pointer-events-none opacity-60" : ""}`}
+        className={cn(
+          "relative block cursor-pointer rounded-xl border border-dashed border-input px-5 py-8 transition-colors",
+          "focus-within:ring-2 focus-within:ring-ring",
+          isDragging ? "border-primary bg-brand-soft" : "hover:bg-muted",
+          disabled && "pointer-events-none opacity-60",
+        )}
       >
-        <div
-          aria-hidden
-          className="flex h-10 w-10 items-center justify-center rounded-full bg-muted text-muted-foreground"
-        >
-          <Icon name="Upload" className="h-5 w-5" />
-        </div>
-        <div className="space-y-1">
-          <p className="text-sm font-medium text-foreground">
-            {file ? file.name : "Drag & drop a file, or click to browse"}
-          </p>
-          <p className="text-xs text-muted-foreground">
-            {ALLOWED_EXTENSIONS.map((e) => `.${e}`).join(", ")} - up to {MAX_FILE_SIZE_LABEL}
-          </p>
-        </div>
+        <span className="block text-base font-medium text-foreground">
+          Drop a file here, or <span className="text-brand-ink underline">choose one</span>
+        </span>
+        <span className="mt-1 block text-sm text-muted-foreground">
+          PDF, Word (.docx), Markdown or text, up to {MAX_FILE_SIZE_LABEL}
+        </span>
         <input
           ref={inputRef}
           id={inputId}
@@ -100,20 +73,16 @@ export function FileUploadTab({ file, onChange, disabled }: FileUploadTabProps):
       </label>
 
       {file ? (
-        <div className="flex items-center justify-between gap-3 rounded-md border border-border bg-background px-3 py-2">
-          <div className="flex min-w-0 items-center gap-2">
-            <Icon name="FileText" className="h-4 w-4 shrink-0 text-muted-foreground" />
-            <div className="min-w-0">
-              <p className="truncate text-sm font-medium" title={file.name}>
-                {file.name}
-              </p>
-              <p className="text-xs text-muted-foreground">{formatBytes(file.size)}</p>
-            </div>
-          </div>
+        <div className="flex items-center justify-between gap-3 border-y border-divider py-2">
+          <p className="min-w-0 truncate text-sm font-medium" title={file.name}>
+            {file.name}
+          </p>
+          <span className="tabular ml-auto shrink-0 text-xs text-muted-foreground">
+            {formatBytes(file.size)}
+          </span>
           <Button
-            type="button"
             variant="ghost"
-            size="sm"
+            size="icon"
             onClick={() => {
               onChange(null)
               if (inputRef.current) inputRef.current.value = ""
@@ -121,8 +90,7 @@ export function FileUploadTab({ file, onChange, disabled }: FileUploadTabProps):
             disabled={disabled}
             aria-label="Remove selected file"
           >
-            <Icon name="X" className="h-3.5 w-3.5" />
-            <span>Remove</span>
+            <Icon name="X" />
           </Button>
         </div>
       ) : null}

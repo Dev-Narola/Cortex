@@ -1,78 +1,48 @@
-/**
- * MarketingHeader — F8 Part 1.
- *
- * Tests the public marketing navigation:
- *   - Brand wordmark is present.
- *   - The 3 nav anchors are present.
- *   - The "Log in" link goes to /login.
- *   - The "Get started" CTA goes to
- *     /register.
- *   - The header is a semantic <header>
- *     with a <nav> child.
- *   - Workspace-only links (Dashboard,
- *     Documents, Settings) are NOT
- *     present.
- */
-
-import { render, screen, within } from "@testing-library/react"
+import { render, screen, waitFor, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import { describe, expect, it } from "vitest"
 
+import { SECTION_LINKS } from "@/components/marketing/links"
 import { MarketingHeader } from "@/components/marketing/marketing-header"
 
 describe("MarketingHeader", () => {
-  it("renders the brand wordmark", () => {
+  it("links to the sections, to log in and to sign up", () => {
     render(<MarketingHeader />)
-    const header = screen.getByTestId("marketing-header")
-    expect(within(header).getByText("Cortex")).toBeInTheDocument()
-  })
-
-  it("renders the three marketing nav anchors", () => {
-    render(<MarketingHeader />)
-    const header = screen.getByTestId("marketing-header")
-    const nav = within(header).getByRole("navigation", {
-      name: /marketing navigation/i,
-    })
-    expect(within(nav).getByText("Product")).toBeInTheDocument()
-    expect(within(nav).getByText("How it works")).toBeInTheDocument()
-    expect(within(nav).getByText("Trust")).toBeInTheDocument()
-  })
-
-  it("renders the public CTAs", () => {
-    render(<MarketingHeader />)
-    expect(screen.getByRole("link", { name: /log in/i })).toHaveAttribute("href", "/login")
-    expect(screen.getByRole("link", { name: /get started/i })).toHaveAttribute("href", "/register")
-  })
-
-  it("is a semantic <header> with a <nav> child", () => {
-    render(<MarketingHeader />)
-    const header = screen.getByTestId("marketing-header")
-    expect(header.tagName).toBe("HEADER")
-    expect(within(header).getByRole("navigation")).toBeInTheDocument()
-  })
-
-  it("does NOT expose workspace-only links", () => {
-    render(<MarketingHeader />)
-    // The (app) route group's nav lives in
-    // SidebarNav, not here. None of those
-    // routes should appear.
-    for (const path of [
-      "/app",
-      "/app/dashboard",
-      "/app/documents",
-      "/app/graph",
-      "/app/conversations",
-      "/app/settings",
-    ]) {
-      expect(screen.queryByRole("link", { name: new RegExp(path, "i") })).not.toBeInTheDocument()
+    const nav = screen.getByRole("navigation", { name: /marketing navigation/i })
+    for (const l of SECTION_LINKS) {
+      expect(within(nav).getByRole("link", { name: l.label })).toHaveAttribute("href", l.href)
     }
+    expect(screen.getByRole("link", { name: "Cortex home" })).toHaveAttribute("href", "/")
+    expect(screen.getByRole("link", { name: "Log in" })).toHaveAttribute("href", "/login")
+    expect(screen.getByRole("link", { name: "Get started" })).toHaveAttribute("href", "/register")
   })
 
-  it("brand link points to home", () => {
+  it("has the same links in the menu; Escape closes it and gives the focus back", async () => {
+    const user = userEvent.setup()
     render(<MarketingHeader />)
-    const header = screen.getByTestId("marketing-header")
-    const brandLink = within(header).getByRole("link", {
-      name: /cortex.*home/i,
-    })
-    expect(brandLink).toHaveAttribute("href", "/")
+    const button = screen.getByRole("button", { name: "Open menu" })
+    await user.click(button)
+
+    const menu = within(screen.getByRole("dialog", { name: "Menu" }))
+    for (const l of [...SECTION_LINKS, { href: "/login", label: "Log in" }]) {
+      expect(menu.getByRole("link", { name: l.label })).toHaveAttribute("href", l.href)
+    }
+
+    await user.keyboard("{Escape}")
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    await waitFor(() => expect(button).toHaveFocus())
+  })
+
+  it("closes the menu on a section link and leaves the focus off the button", async () => {
+    const user = userEvent.setup()
+    render(<MarketingHeader />)
+    const button = screen.getByRole("button", { name: "Open menu" })
+    await user.click(button)
+    await user.click(within(screen.getByRole("dialog")).getByRole("link", { name: "How it works" }))
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    // Radix gives the focus back in a timeout.
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(button).not.toHaveFocus()
   })
 })

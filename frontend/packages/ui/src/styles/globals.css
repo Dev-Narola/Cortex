@@ -1,33 +1,10 @@
-/**
- * Global stylesheet — Tailwind v4 @theme + base reset.
- *
- * The web app imports this once at the root layout. tokens.css is
- * the single source of truth; Tailwind utilities like `bg-brand`
- * or `bg-orange-400` are generated from the `--color-*` entries below.
- */
+/** Global styles. tokens.css holds the values; this file makes Tailwind classes of them. */
 
 @import "./tokens.css";
 @import "./motion.css";
 @import "tailwindcss";
 
-/*
- * Tailwind v4 content discovery.
- *
- * The package is consumed by both `apps/web` and any future
- * Next.js app. Without an explicit `@source`, Tailwind v4
- * falls back to auto-discovery from the CSS file's package,
- * which on a pnpm monorepo + Windows throws a flood of
- * "Invalid dependencies" warnings (it walks the workspace
- * and reports non-existent file paths). We point Tailwind
- * at the only places class names actually live:
- *
- *   - the `apps/web` source tree (where the pages + form
- *     components live)
- *   - this package's own components (so the F1 component
- *     library's classes are picked up too)
- *
- * Adding a new app? Add its source path here.
- */
+/* Where class names live. Automatic discovery fails in this pnpm workspace on Windows. */
 @source "../../../../apps/web/app/**/*.{ts,tsx}";
 @source "../../../../apps/web/components/**/*.{ts,tsx}";
 @source "../../../../apps/web/lib/**/*.{ts,tsx}";
@@ -35,244 +12,108 @@
 @source "../**/*.{ts,tsx}";
 
 @theme {
-  /* Map the CSS custom properties into Tailwind's color namespace. */
-  --color-cloud-50: var(--cloud-50);
-  --color-cloud-100: var(--cloud-100);
-  --color-cloud-200: var(--cloud-200);
-  --color-cloud-300: var(--cloud-300);
-  --color-cloud-400: var(--cloud-400);
-  --color-cloud-500: var(--cloud-500);
-  --color-cloud-600: var(--cloud-600);
-  --color-cloud-700: var(--cloud-700);
-  --color-cloud-800: var(--cloud-800);
-  --color-cloud-900: var(--cloud-900);
-  --color-cloud-950: var(--cloud-950);
-
-  --color-ink-50: var(--ink-50);
-  --color-ink-100: var(--ink-100);
-  --color-ink-200: var(--ink-200);
-  --color-ink-300: var(--ink-300);
-  --color-ink-400: var(--ink-400);
-  --color-ink-500: var(--ink-500);
-  --color-ink-600: var(--ink-600);
-  --color-ink-700: var(--ink-700);
-  --color-ink-800: var(--ink-800);
-  --color-ink-900: var(--ink-900);
-  --color-ink-950: var(--ink-950);
-
-  --color-ember-50: var(--ember-50);
-  --color-ember-100: var(--ember-100);
-  --color-ember-200: var(--ember-200);
-  --color-ember-300: var(--ember-300);
-  --color-ember-400: var(--ember-400);
-  --color-ember-500: var(--ember-500);
-  --color-ember-600: var(--ember-600);
-  --color-ember-700: var(--ember-700);
-  --color-ember-800: var(--ember-800);
-  --color-ember-900: var(--ember-900);
-
-  --color-volt-50: var(--volt-50);
-  --color-volt-100: var(--volt-100);
-  --color-volt-200: var(--volt-200);
-  --color-volt-300: var(--volt-300);
-  --color-volt-400: var(--volt-400);
-  --color-volt-500: var(--volt-500);
-  --color-volt-600: var(--volt-600);
-  --color-volt-700: var(--volt-700);
-  --color-volt-800: var(--volt-800);
-  --color-volt-900: var(--volt-900);
-
-  --color-mist-50: var(--mist-50);
-  --color-mist-100: var(--mist-100);
-  --color-mist-200: var(--mist-200);
-  --color-mist-300: var(--mist-300);
-  --color-mist-400: var(--mist-400);
-  --color-mist-500: var(--mist-500);
-  --color-mist-600: var(--mist-600);
-  --color-mist-700: var(--mist-700);
-  --color-mist-800: var(--mist-800);
-  --color-mist-900: var(--mist-900);
-
-  --color-orange-50: var(--orange-50);
-  --color-orange-100: var(--orange-100);
-  --color-orange-200: var(--orange-200);
-  --color-orange-300: var(--orange-300);
-  --color-orange-400: var(--orange-400);
-  --color-orange-500: var(--orange-500);
-  --color-orange-600: var(--orange-600);
-  --color-orange-700: var(--orange-700);
-  --color-orange-800: var(--orange-800);
-  --color-orange-900: var(--orange-900);
-  --color-lime-400: var(--lime-400);
-  --color-lime-600: var(--lime-600);
-  --color-teal-400: var(--teal-400);
-  --color-teal-700: var(--teal-700);
-  --color-blue-400: var(--blue-400);
-  --color-blue-700: var(--blue-700);
-  --color-violet-400: var(--violet-400);
-  --color-violet-700: var(--violet-700);
-  --color-gray-0: var(--gray-0);
-  --color-gray-50: var(--gray-50);
-  --color-gray-100: var(--gray-100);
-  --color-gray-200: var(--gray-200);
-  --color-gray-300: var(--gray-300);
-  --color-gray-400: var(--gray-400);
-  --color-gray-500: var(--gray-500);
-  --color-gray-600: var(--gray-600);
-  --color-gray-700: var(--gray-700);
-  --color-gray-800: var(--gray-800);
-  --color-gray-850: var(--gray-850);
-  --color-gray-900: var(--gray-900);
-  --color-gray-950: var(--gray-950);
+  --color-background: var(--background);
+  --color-background-2: var(--background-2);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-faint: var(--faint);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-divider: var(--divider);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-brand: var(--brand);
+  --color-brand-ink: var(--brand-ink);
+  --color-brand-soft: var(--brand-soft);
+  --color-brand-border: var(--brand-border);
+  --color-mark: var(--mark);
+  --color-mark-soft: var(--mark-soft);
+  --color-mark-foreground: var(--mark-foreground);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-error: var(--error);
+  --color-info: var(--info);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);
   --color-chart-3: var(--chart-3);
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
-
-  /* Semantic */
-  --color-background: var(--background);
-  --color-background-2: var(--background-2);
-  --color-faint: var(--faint);
-  --color-divider: var(--divider);
-  --color-brand: var(--brand);
-  --color-brand-ink: var(--brand-ink);
-  --color-brand-soft: var(--brand-soft);
-  --color-brand-border: var(--brand-border);
-  --color-surface-tint: var(--surface-tint);
-  --color-border-strong: var(--border-strong);
-  --color-primary-hover: var(--primary-hover);
-  --color-brand-2: var(--brand-2);
-  --color-info: var(--info);
-  --color-ai: var(--ai);
-  --color-glass: var(--glass);
-  --color-glass-strong: var(--glass-strong);
-  --color-glass-border: var(--glass-border);
-  --color-foreground: var(--foreground);
-  --color-muted: var(--muted);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-border: var(--border);
-  --color-input: var(--input);
-  --color-ring: var(--ring);
-  --color-primary: var(--primary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-secondary: var(--secondary);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-card: var(--card);
-  --color-card-foreground: var(--card-foreground);
-  --color-popover: var(--popover);
-  --color-popover-foreground: var(--popover-foreground);
-  --color-accent: var(--accent);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-destructive: var(--destructive);
-  --color-destructive-foreground: var(--destructive-foreground);
-  --color-error: var(--error);
-  --color-success: var(--success);
-  --color-success-foreground: var(--success-foreground);
-  --color-warning: var(--warning);
-  --color-warning-foreground: var(--warning-foreground);
+  --color-chart-6: var(--chart-6);
 }
 
-/* Keys whose values live in tokens.css (some switch with .dark). `reference`
-   registers them for utilities without re-emitting `--x: var(--x)` on :root,
-   which in this beta overrides the token with a cycle (square corners, serif). */
+/* Values that live in tokens.css. `reference` stops this beta of Tailwind from writing
+   `--x: var(--x)` on :root, which would replace each token with a cycle. */
 @theme reference {
   --radius-sm: var(--radius-sm);
   --radius-md: var(--radius-md);
   --radius-lg: var(--radius-lg);
   --radius-xl: var(--radius-xl);
   --radius-2xl: var(--radius-2xl);
-  --radius-3xl: var(--radius-3xl);
-  --shadow-xs: var(--shadow-xs);
-  --shadow-sm: var(--shadow-sm);
-  --shadow-md: var(--shadow-md);
   --shadow-lg: var(--shadow-lg);
   --shadow-xl: var(--shadow-xl);
-  --shadow-spark: var(--shadow-spark);
-  --font-display: var(--font-display);
   --font-sans: var(--font-sans);
+  --font-serif: var(--font-serif);
   --font-mono: var(--font-mono);
   --ease-out-quint: var(--ease-out-quint);
-  --ease-in-out-quart: var(--ease-in-out-quart);
   --duration-fast: var(--duration-fast);
   --duration-base: var(--duration-base);
-  --duration-slow: var(--duration-slow);
-  --duration-stage: var(--duration-stage);
 }
 
-/* Base reset. */
-*,
-*::before,
-*::after {
-  border-color: var(--border);
-}
-
-html,
-body {
-  background-color: var(--background);
-  color: var(--foreground);
-  font-family: var(--font-sans);
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-}
-
-/* Brand gradient (orange only): logo tile, marketing accents. Text on it is
-   always charcoal; unlayered so it wins over a text-* utility on the same node. */
-.bg-spark {
-  color: #202020;
-  background-image: linear-gradient(
-    135deg,
-    var(--spark-from) 0%,
-    var(--spark-via) 55%,
-    var(--spark-to) 100%
-  );
-}
-
-.text-spark {
-  background-image: linear-gradient(
-    135deg,
-    var(--spark-from) 0%,
-    var(--spark-via) 55%,
-    var(--spark-to) 100%
-  );
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
-
-/* Glass surfaces — use on cards, nav, overlays; not behind dense tables. */
-@utility glass {
-  background-color: var(--glass);
-  border: 1px solid var(--glass-border);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(140%);
-  backdrop-filter: blur(var(--glass-blur)) saturate(140%);
-}
-@utility glass-strong {
-  background-color: var(--glass-strong);
-  border: 1px solid var(--glass-border);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(140%);
-  backdrop-filter: blur(var(--glass-blur)) saturate(140%);
-}
-
-/* App background: flat warm paper / charcoal. Kept as a utility so the
-   shell has one hook if a texture is ever wanted. */
-@utility bg-ambient {
-  background-color: var(--background);
-}
-
-/* Tabular numerals for metrics, tokens, money. */
-@utility tabular {
-  font-variant-numeric: tabular-nums;
-}
-
-/* Honour reduced-motion for transitions + animations. */
-@media (prefers-reduced-motion: reduce) {
+/* In the base layer, so that a class such as border-foreground wins. */
+@layer base {
   *,
   *::before,
   *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
+    border-color: var(--border);
   }
+
+  html,
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  ::selection {
+    background-color: var(--mark);
+    color: var(--mark-foreground);
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+}
+
+/* Words of a document that answer the question, like a pass with a marker pen. */
+@utility marker {
+  padding-inline: 0.15em;
+  margin-inline: -0.15em;
+  border-radius: 1px;
+  background-color: var(--mark-soft);
+  color: inherit;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+/* Figures that line up in columns. */
+@utility tabular {
+  font-variant-numeric: tabular-nums;
 }

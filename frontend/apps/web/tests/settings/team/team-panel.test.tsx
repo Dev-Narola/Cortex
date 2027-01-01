@@ -1,22 +1,8 @@
-/**
- * TeamPanel — F7 Part 1.
- *
- * Tests the panel's surface contract:
- *   - Loading skeleton while the list query is in flight.
- *   - Error state with Retry when the list query fails.
- *   - Empty state when the roster is `[]`.
- *   - Member table when the roster is non-empty.
- *   - Permission-aware Invite button: hidden for
- *     member / viewer, visible for owner / admin.
- *
- * The api-client is mocked at the seam (Task 42 — "Mock
- * the API client, not the component"). The auth store
- * is reset between tests so the role gate is predictable.
- */
+/** The team page: who may see and change what. */
 
 import { ApiError } from "@cortex/api-client"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { render, screen, waitFor } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { TeamPanel } from "@/components/settings/team/team-panel"
@@ -45,10 +31,9 @@ function makeWrapper() {
 function setRole(role: "owner" | "admin" | "member" | "viewer") {
   useAuthStore.setState({
     user: { id: "u-1", email: "ada@cortex.dev", role, tenantId: "t-1" },
-    tenant: { id: "t-1", slug: "acme" },
+    tenant: { id: "t-1", slug: "acme", name: "Acme" },
     accessToken: "jwt",
     refreshToken: "rt",
-    isOnboarded: true,
     expiresAt: Date.now() + 60_000,
     hydrated: true,
     restored: true,
@@ -64,7 +49,6 @@ beforeEach(() => {
     refreshToken: null,
     user: null,
     tenant: null,
-    isOnboarded: false,
     expiresAt: null,
     hydrated: false,
     restored: false,
@@ -77,7 +61,7 @@ afterEach(() => {
 })
 
 describe("TeamPanel", () => {
-  describe("permission gate (F7-Part 1 Task 32)", () => {
+  describe("permission gate", () => {
     it("owner → Invite button visible", async () => {
       setRole("owner")
       getMock.mockResolvedValueOnce([])
@@ -115,7 +99,7 @@ describe("TeamPanel", () => {
     })
   })
 
-  describe("data states (Tasks 33-34)", () => {
+  describe("data states", () => {
     it("renders a skeleton while the query is in flight", () => {
       setRole("owner")
       getMock.mockReturnValueOnce(new Promise(() => {}))
@@ -123,15 +107,14 @@ describe("TeamPanel", () => {
       expect(screen.getByTestId("team-panel-skeleton")).toBeInTheDocument()
     })
 
-    it("renders the error state with a Retry when the query fails", async () => {
+    it("renders the error state with a button to try again when the query fails", async () => {
       setRole("owner")
       getMock.mockRejectedValueOnce(new ApiError(404, { message: "Not implemented" }))
       render(<TeamPanel />, { wrapper: makeWrapper() })
       await waitFor(() => {
-        expect(screen.getByText(/Unable to load your team/i)).toBeInTheDocument()
+        expect(screen.getByText(/couldn't load the team/i)).toBeInTheDocument()
       })
-      // The error state exposes a Retry button.
-      expect(screen.getByRole("button", { name: /retry/i })).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: /try again/i })).toBeInTheDocument()
     })
 
     it("renders the empty state with the action button when the roster is empty", async () => {
@@ -141,12 +124,10 @@ describe("TeamPanel", () => {
       await waitFor(() => {
         expect(screen.getByTestId("team-panel-empty")).toBeInTheDocument()
       })
-      // Owner + empty → the empty state shows its
-      // own "Invite your team" affordance.
-      expect(screen.getByRole("button", { name: /invite your team/i })).toBeInTheDocument()
+      expect(screen.getAllByRole("button", { name: "Invite a teammate" })).toHaveLength(2)
     })
 
-    it("renders the member table when the roster is non-empty (Tasks 38-39)", async () => {
+    it("renders the member table when the roster is non-empty", async () => {
       setRole("owner")
       getMock.mockResolvedValueOnce([
         {
@@ -170,14 +151,13 @@ describe("TeamPanel", () => {
       })
       expect(screen.getByTestId("team-row-u-1")).toBeInTheDocument()
       expect(screen.getByTestId("team-row-u-2")).toBeInTheDocument()
-      // Role badges render the friendly form.
       const ownerBadge = screen.getByTestId("team-role-u-1")
       expect(ownerBadge).toHaveTextContent(/owner/i)
       const memberBadge = screen.getByTestId("team-role-u-2")
       expect(memberBadge).toHaveTextContent(/member/i)
     })
 
-    it("calls the api-client with the expected URL (Task 42 — endpoint pinning)", async () => {
+    it("calls the api-client with the expected URL (endpoint pinning)", async () => {
       setRole("owner")
       getMock.mockResolvedValueOnce([])
       render(<TeamPanel />, { wrapper: makeWrapper() })
@@ -215,13 +195,16 @@ describe("TeamPanel", () => {
       },
     ]
 
-    it("owner can deactivate another member (PATCH is_active=false)", async () => {
+    it("owner can deactivate another member, after a question", async () => {
       setRole("owner")
       getMock.mockResolvedValue(roster)
       patchMock.mockResolvedValueOnce({ ...roster[1], is_active: false })
       render(<TeamPanel />, { wrapper: makeWrapper() })
       const toggle = await screen.findByTestId("team-toggle-u-2")
-      toggle.click()
+      fireEvent.click(toggle)
+      expect(patchMock).not.toHaveBeenCalled()
+      const dialog = await screen.findByTestId("deactivate-confirm")
+      fireEvent.click(within(dialog).getByRole("button", { name: "Deactivate" }))
       await waitFor(() =>
         expect(patchMock).toHaveBeenCalledWith("/api/v1/users/u-2", { is_active: false }),
       )
@@ -234,8 +217,10 @@ describe("TeamPanel", () => {
       render(<TeamPanel />, { wrapper: makeWrapper() })
       ;(await screen.findByTestId("team-reset-u-2")).click()
       await waitFor(() => expect(postMock).toHaveBeenCalledWith("/api/v1/users/u-2/password-reset"))
-      const link = (await screen.findByLabelText("Reset link URL")) as HTMLInputElement
-      expect(link.value).toBe(`${window.location.origin}/reset-password?token=rst_abc123456789`)
+      expect(await screen.findByRole("group", { name: "Password reset link" })).toHaveTextContent(
+        `${window.location.origin}/reset-password?token=rst_abc123456789`,
+      )
+      expect(screen.getByTestId("reset-link-dialog")).toHaveTextContent(/expires in 1 hour/i)
     })
 
     it("nobody gets actions on their own row", async () => {

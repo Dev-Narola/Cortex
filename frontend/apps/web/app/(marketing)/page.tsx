@@ -1,76 +1,30 @@
-/**
- * Marketing landing — `/`.
- *
- * **Server-rendered, ISR-friendly.** A
- * clean, conversion-focused landing page
- * that:
- *   - Redirects already-authed users to
- *     `/app/dashboard` at the server level.
- *   - Renders the public marketing story
- *     for everyone else.
- *
- * **F8 — final composition.** With Part 5
- * landed, the complete F8 story is:
- *
- *   Hero → Problem → Solution →
- *   Hybrid Search → Knowledge Graph →
- *   Agents + MCP → Citations → Live Demo →
- *   Technical Credibility → Final CTA →
- *   Footer
- *
- * The F2 carryover (features grid, "how
- * it works", mid-CTA, footer) is now
- * fully replaced. F8 is the canonical
- * marketing story end-to-end.
- *
- * **Auth check.** We read the
- * `cortex_auth_hint` cookie (the same
- * hint the edge middleware uses) and
- * redirect to the dashboard if the user
- * has a session.
- *
- * **Thin page.** This file only declares
- * the order of sections. The actual copy,
- * animation, layout, and section spacing
- * live in each section's component — the
- * page is the narrative outline, not a
- * kitchen sink.
- */
+/** `/`: the website. Signed-in people go straight to the app. */
 
 import type { Metadata } from "next"
 import { cookies } from "next/headers"
+import Link from "next/link"
 import { redirect } from "next/navigation"
 
-import {
-  AgentsMcpSection,
-  CitationsSection,
-  FinalCTA,
-  Footer,
-  HeroSection,
-  HybridSearchSection,
-  KnowledgeGraphSection,
-  LiveDemoSection,
-  MarketingHeader,
-  ProblemSection,
-  SolutionSection,
-  TechnicalCredibility,
-} from "@/components/marketing"
+import { Button, Container } from "@cortex/ui"
+
+import { Features } from "@/components/marketing/features"
+import { Footer } from "@/components/marketing/footer"
+import { HowItWorks } from "@/components/marketing/how-it-works"
+import { MarketingHeader } from "@/components/marketing/marketing-header"
+import { Running } from "@/components/marketing/running"
+import { SiteSection } from "@/components/marketing/site-section"
+import { Specimen } from "@/components/marketing/specimen"
 
 export const metadata: Metadata = {
-  title: "Cortex — your company's private knowledge, on tap",
+  title: { absolute: "Cortex: ask your documents and see the source" },
   description:
-    "Multi-tenant AI knowledge and agent platform. Hybrid search, knowledge graph, agents, and MCP — production-grade.",
+    "Upload documents, ask questions, and read the passage behind the answer. Search by words and by meaning, a knowledge graph, agents, and an MCP server.",
   alternates: { canonical: "/" },
 }
 
-export const dynamic = "force-dynamic"
-
 export default async function LandingPage() {
-  // Server-side auth check — bounce signed-in users to the
-  // dashboard before we even render.
   const cookieStore = await cookies()
-  const hint = cookieStore.get("cortex_auth_hint")
-  if (hint?.value === "1") {
+  if (cookieStore.get("cortex_auth_hint")?.value === "1") {
     redirect("/app/dashboard")
   }
 
@@ -78,27 +32,41 @@ export default async function LandingPage() {
     <>
       <MarketingHeader />
       <main id="main">
-        {/* F8 Part 1 — the hero. `id="product"`
-            is the marketing nav's "Product"
-            anchor. */}
-        <HeroSection />
+        <Container size="xl" className="flex flex-col gap-24 pb-24 pt-10 lg:gap-32 lg:pt-14">
+          <div className="grid gap-14 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] xl:grid-cols-[26rem_minmax(0,1fr)] xl:gap-16">
+            <div>
+              <h1 className="text-4xl font-semibold leading-[1.1] tracking-tight xl:text-5xl xl:leading-[1.08]">
+                Ask your documents. See the line it came from.
+              </h1>
+              <p className="mt-6 max-w-[38rem] text-lg text-muted-foreground">
+                Upload your files and ask in plain language. Cortex answers from them and numbers
+                its sources, so you can read the passage and decide for yourself.
+              </p>
+              <div className="mt-8 flex flex-wrap gap-3">
+                <Button asChild size="lg">
+                  <Link href="/register">Create a workspace</Link>
+                </Button>
+                <Button asChild size="lg" variant="outline">
+                  <a href="#example">See it work</a>
+                </Button>
+              </div>
+            </div>
+            <Specimen />
+          </div>
 
-        {/* F8 Part 2 — problem → solution → first feature. */}
-        <ProblemSection />
-        <SolutionSection />
-        <HybridSearchSection />
+          <HowItWorks />
+          <Features />
+          <Running />
 
-        {/* F8 Part 3 — the remaining 3 feature beats. */}
-        <KnowledgeGraphSection />
-        <AgentsMcpSection />
-        <CitationsSection />
-
-        {/* F8 Part 4 — the live interactive demo. */}
-        <LiveDemoSection />
-
-        {/* F8 Part 5 — the closing trio. */}
-        <TechnicalCredibility />
-        <FinalCTA />
+          <SiteSection
+            title="Bring one document and one question."
+            description="You get your own workspace. You can invite your team later."
+          >
+            <Button asChild size="lg" className="self-start">
+              <Link href="/register">Create a workspace</Link>
+            </Button>
+          </SiteSection>
+        </Container>
       </main>
       <Footer />
     </>

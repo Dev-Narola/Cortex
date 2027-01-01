@@ -1,16 +1,4 @@
-/**
- * RegisterForm — client-side flow (F2 Part 1, Task 7).
- *
- * Covers:
- *   - Field-level validation (weak password, mismatched
- *     confirm, terms not accepted).
- *   - Submit calls POST /auth/register through the
- *     service layer.
- *   - On 409 (duplicate email), the form surfaces the
- *     error inline on the `email` field, not as a
- *     generic dialog.
- *   - On 5xx, the form surfaces a server-error banner.
- */
+/** RegisterForm: validation, the request, and server errors. */
 
 import { ApiError } from "@cortex/api-client"
 import { render, screen, waitFor } from "@testing-library/react"
@@ -65,7 +53,6 @@ describe("RegisterForm", () => {
     expect(screen.getByLabelText(/email/i)).toBeInTheDocument()
     expect(screen.getByLabelText(/^password/i)).toBeInTheDocument()
     expect(screen.getByLabelText(/confirm password/i)).toBeInTheDocument()
-    expect(screen.getByLabelText(/terms/i)).toBeInTheDocument()
     expect(screen.getByRole("button", { name: /create account/i })).toBeInTheDocument()
   })
 
@@ -76,22 +63,17 @@ describe("RegisterForm", () => {
     await user.type(screen.getByLabelText(/email/i), "ada@cortex.dev")
     await user.type(screen.getByLabelText(/^password/i), "TestPass123")
     await user.type(screen.getByLabelText(/confirm password/i), "TestPass999")
-    await user.click(screen.getByLabelText(/terms/i))
     await user.click(screen.getByRole("button", { name: /create account/i }))
     expect(await screen.findByText(/passwords don't match/i)).toBeInTheDocument()
     expect(postMock).not.toHaveBeenCalled()
   })
 
-  it("rejects when terms are not accepted", async () => {
+  it("rejects a password over 72 bytes with a clear message", async () => {
     const user = userEvent.setup()
     render(<RegisterForm />)
-    await user.type(screen.getByLabelText(/name/i), "Ada")
-    await user.type(screen.getByLabelText(/email/i), "ada@cortex.dev")
-    await user.type(screen.getByLabelText(/^password/i), "TestPass123")
-    await user.type(screen.getByLabelText(/confirm password/i), "TestPass123")
-    // Intentionally don't tick the terms checkbox.
+    await user.type(screen.getByLabelText(/^password/i), `Aa1${"é".repeat(35)}`)
     await user.click(screen.getByRole("button", { name: /create account/i }))
-    expect(await screen.findByText(/you must accept the terms/i)).toBeInTheDocument()
+    expect(await screen.findByText(/at most 72 characters/i)).toBeInTheDocument()
     expect(postMock).not.toHaveBeenCalled()
   })
 
@@ -103,25 +85,21 @@ describe("RegisterForm", () => {
     await user.type(screen.getByLabelText(/email/i), "new@cortex.dev")
     await user.type(screen.getByLabelText(/^password/i), "TestPass123")
     await user.type(screen.getByLabelText(/confirm password/i), "TestPass123")
-    await user.click(screen.getByLabelText(/terms/i))
     await user.click(screen.getByRole("button", { name: /create account/i }))
 
     await waitFor(() => expect(postMock).toHaveBeenCalled())
-    expect(postMock).toHaveBeenCalledWith(
-      "/api/v1/auth/register",
-      expect.objectContaining({
-        name: "Ada",
-        email: "new@cortex.dev",
-        password: "TestPass123",
-      }),
-    )
+    expect(postMock).toHaveBeenCalledWith("/api/v1/auth/register", {
+      full_name: "Ada",
+      email: "new@cortex.dev",
+      password: "TestPass123",
+    })
     await waitFor(() => {
       expect(useAuthStore.getState().accessToken).toBe("jwt-2")
     })
     await waitFor(() => expect(pushMock).toHaveBeenCalledWith("/app/dashboard"))
   })
 
-  it("on 409 (duplicate email), surfaces the error inline on the email field", async () => {
+  it("on 409, shows the message of the backend", async () => {
     postMock.mockRejectedValueOnce(new ApiError(409, { message: "Email already exists" }))
     const user = userEvent.setup()
     render(<RegisterForm />)
@@ -129,11 +107,8 @@ describe("RegisterForm", () => {
     await user.type(screen.getByLabelText(/email/i), "taken@cortex.dev")
     await user.type(screen.getByLabelText(/^password/i), "TestPass123")
     await user.type(screen.getByLabelText(/confirm password/i), "TestPass123")
-    await user.click(screen.getByLabelText(/terms/i))
     await user.click(screen.getByRole("button", { name: /create account/i }))
-    expect(
-      await screen.findByText(/an account with this email already exists/i),
-    ).toBeInTheDocument()
+    expect(await screen.findByRole("alert")).toHaveTextContent("Email already exists")
   })
 
   it("on 5xx, surfaces a server-error banner", async () => {
@@ -144,7 +119,6 @@ describe("RegisterForm", () => {
     await user.type(screen.getByLabelText(/email/i), "ada@cortex.dev")
     await user.type(screen.getByLabelText(/^password/i), "TestPass123")
     await user.type(screen.getByLabelText(/confirm password/i), "TestPass123")
-    await user.click(screen.getByLabelText(/terms/i))
     await user.click(screen.getByRole("button", { name: /create account/i }))
     expect(await screen.findByText(/server hit an error/i)).toBeInTheDocument()
   })

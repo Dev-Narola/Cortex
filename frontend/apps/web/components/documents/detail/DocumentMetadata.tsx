@@ -1,63 +1,38 @@
-/**
- * DocumentMetadata — the metadata table for the
- * document detail drawer.
- *
- * **F3 Part 3 (Task 27).** Renders the rows the
- * spec asks for: Title, Status, Source, File Type,
- * File Size, Created, Updated, Chunk Count,
- * Metadata.
- *
- * **What the API actually returns.** The V4
- * `DocumentResponse` is `{ id, title, mime_type,
- * status, created_at }`. The spec wants
- * File Size / Updated / Chunk Count / Metadata too
- * — those are not in the public response (the
- * backend has them in the entity but doesn't surface
- * them yet). We render them as "—" placeholders so
- * the spec's visual contract is met; the moment
- * the backend adds them, swap the `??` fallbacks.
- *
- * **Composed of MetadataRow.** Each row is its own
- * component so the future Chunk / Graph / Embedding
- * tabs can reuse the same chrome (per the spec).
- */
+/** The facts the API returns for one document, as a definition list. */
 
 import type { ReactNode } from "react"
 
+import { formatDateTime } from "@/lib/utils/format"
 import type { Document } from "@/services/documents"
 
-import { DocumentStatusBadge } from "../DocumentStatusBadge"
-import { MetadataRow } from "./MetadataRow"
+import { fileType } from "../format"
 
 export interface DocumentMetadataProps {
   document: Document
+  /** Stands behind the id, such as a button that copies it. */
+  idAction?: ReactNode
 }
 
-function formatDate(iso: string): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return iso
-  return d.toLocaleString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  })
-}
+const ROW = "grid grid-cols-[5rem_minmax(0,1fr)] items-center gap-4 py-2.5"
 
-export function DocumentMetadata({ document }: DocumentMetadataProps): ReactNode {
+export function DocumentMetadata({ document, idAction }: DocumentMetadataProps): ReactNode {
   return (
-    <dl className="divide-y divide-border/60">
-      <MetadataRow label="Title" value={document.title} />
-      <MetadataRow label="Status" value={<DocumentStatusBadge status={document.status} />} />
-      <MetadataRow label="Source" value={document.mime_type} monospace />
-      <MetadataRow label="File type" value={document.mime_type} monospace />
-      <MetadataRow label="File size" value="—" />
-      <MetadataRow label="Created" value={formatDate(document.created_at)} />
-      <MetadataRow label="Updated" value="—" />
-      <MetadataRow label="Chunk count" value="—" />
-      <MetadataRow label="Metadata" value="—" />
-      <MetadataRow label="ID" value={document.id} monospace />
+    <dl className="divide-y divide-divider border-t border-foreground text-sm [&_dt]:text-muted-foreground">
+      <div className={ROW}>
+        <dt>Type</dt>
+        <dd title={document.mime_type}>{fileType(document.mime_type)}</dd>
+      </div>
+      <div className={ROW}>
+        <dt>Added</dt>
+        <dd className="tabular">{formatDateTime(document.created_at)}</dd>
+      </div>
+      <div className={ROW}>
+        <dt>ID</dt>
+        <dd className="flex items-center gap-2">
+          <span className="min-w-0 break-all font-mono text-xs">{document.id}</span>
+          {idAction}
+        </dd>
+      </div>
     </dl>
   )
 }

@@ -25,14 +25,14 @@ describe("GlobalSearch", () => {
 
   it("is a real, enabled control with a keyboard hint", () => {
     render(<GlobalSearch />)
-    const button = screen.getByRole("button", { name: /search knowledge/i })
+    const button = screen.getByRole("button", { name: /search your documents/i })
     expect(button).not.toHaveAttribute("aria-disabled")
     expect(button).toHaveAttribute("aria-keyshortcuts", "Control+K Meta+K")
   })
 
   it("click opens the Search page", async () => {
     render(<GlobalSearch />)
-    await userEvent.setup().click(screen.getByRole("button", { name: /search knowledge/i }))
+    await userEvent.setup().click(screen.getByRole("button", { name: /search your documents/i }))
     expect(pushMock).toHaveBeenCalledWith("/app/search")
   })
 

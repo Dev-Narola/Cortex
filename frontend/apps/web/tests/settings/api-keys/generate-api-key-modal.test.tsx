@@ -1,27 +1,9 @@
-/**
- * GenerateApiKeyModal — F7 Part 2.
- *
- * Tests the generate-form contract:
- *   - RHF + Zod: empty / too-long name produce
- *     an inline error (no submit).
- *   - Valid name: POST /api-keys fires with the
- *     trimmed name.
- *   - Submitting: button reads "Generating…"
- *     and is disabled.
- *   - Parent receives the resolved
- *     `ApiKeyCreated` via `onCreated` (which
- *     includes the one-time `raw_key`).
- *
- * The api-client is mocked at the seam (Task 42).
- * The Toaster is mounted so error toasts have
- * somewhere to render; the tests don't assert on
- * the toast DOM (the assertion is on the
- * api-client call + the form state).
- */
+/** The form that creates an API key. */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+import { useState } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { GenerateApiKeyModal } from "@/components/settings/api-keys/generate-api-key-modal"
@@ -45,12 +27,9 @@ function makeWrapper() {
   )
 }
 
-function Harness({ onCreated }: { onCreated?: (created: ApiKeyCreated) => void }) {
-  return (
-    <div>
-      <GenerateApiKeyModal open onOpenChange={() => {}} onCreated={onCreated} />
-    </div>
-  )
+function Harness() {
+  const [open, setOpen] = useState(true)
+  return <GenerateApiKeyModal open={open} onOpenChange={setOpen} />
 }
 
 beforeEach(() => {
@@ -68,7 +47,7 @@ describe("GenerateApiKeyModal", () => {
     expect(screen.getByTestId("api-key-name-input")).toBeInTheDocument()
   })
 
-  it("shows an inline error when the name is empty (Task 12)", async () => {
+  it("shows an inline error when the name is empty", async () => {
     render(<Harness />, { wrapper: makeWrapper() })
     fireEvent.click(screen.getByTestId("api-key-submit"))
     expect(
@@ -78,13 +57,8 @@ describe("GenerateApiKeyModal", () => {
   })
 
   it("rejects names over 255 characters (mirrors backend's 1-255 cap)", async () => {
-    const user = userEvent.setup()
     render(<Harness />, { wrapper: makeWrapper() })
     const input = screen.getByTestId("api-key-name-input") as HTMLInputElement
-    // Use the native input value setter for a
-    // long string — `userEvent.type` would
-    // fire 256 keystrokes and exceed the
-    // default test timeout.
     const nativeSetter = Object.getOwnPropertyDescriptor(
       window.HTMLInputElement.prototype,
       "value",
@@ -96,11 +70,9 @@ describe("GenerateApiKeyModal", () => {
       await screen.findByTestId("api-key-name-error", {}, { timeout: 2000 }),
     ).toHaveTextContent(/255/i)
     expect(postMock).not.toHaveBeenCalled()
-    // Suppress the unused-var lint by reading it.
-    void user
   })
 
-  it("calls POST /api-keys with the trimmed name (Task 42)", async () => {
+  it("calls POST /api-keys with the trimmed name, then shows the key", async () => {
     const user = userEvent.setup()
     const created: ApiKeyCreated = {
       id: "k-new",
@@ -112,28 +84,22 @@ describe("GenerateApiKeyModal", () => {
       created_at: "2026-08-19T00:00:00Z",
       raw_key: "cx_live_TESTONLY",
     }
-    const onCreated = vi.fn()
     postMock.mockResolvedValueOnce(created)
-    render(<Harness onCreated={onCreated} />, { wrapper: makeWrapper() })
+    render(<Harness />, { wrapper: makeWrapper() })
     const input = screen.getByTestId("api-key-name-input")
     await user.type(input, "  CI Pipeline  ") // whitespace should be trimmed
     fireEvent.click(screen.getByTestId("api-key-submit"))
     await waitFor(() => {
-      expect(postMock).toHaveBeenCalledWith(
-        "/api/v1/api-keys",
-        { name: "CI Pipeline" },
-        expect.objectContaining({}),
-      )
+      expect(postMock).toHaveBeenCalledWith("/api/v1/api-keys", {
+        name: "CI Pipeline",
+        scopes: ["documents:read", "documents:write"],
+      })
     })
-    // The parent receives the full ApiKeyCreated
-    // — including the one-time raw_key. The
-    // parent drives the reveal modal.
-    await waitFor(() => {
-      expect(onCreated).toHaveBeenCalledWith(created)
-    })
+    expect(await screen.findByTestId("api-key-reveal-value")).toHaveTextContent("cx_live_TESTONLY")
+    expect(screen.queryByTestId("generate-api-key-modal")).not.toBeInTheDocument()
   })
 
-  it("shows 'Generating…' + disables the submit while in flight (Task 14)", async () => {
+  it("shows 'Creating key…' + disables the submit while in flight", async () => {
     const user = userEvent.setup()
     postMock.mockImplementationOnce(() => new Promise(() => {}))
     render(<Harness />, { wrapper: makeWrapper() })
@@ -141,12 +107,12 @@ describe("GenerateApiKeyModal", () => {
     await user.type(input, "My Key")
     fireEvent.click(screen.getByTestId("api-key-submit"))
     await waitFor(() => {
-      expect(screen.getByTestId("api-key-submit")).toHaveTextContent(/Generating/i)
+      expect(screen.getByTestId("api-key-submit")).toHaveTextContent(/Creating key/i)
     })
     expect(screen.getByTestId("api-key-submit")).toBeDisabled()
   })
 
-  it("preserves the name on a 422 error (Task 31 — recoverable error)", async () => {
+  it("preserves the name on a 422 error (recoverable error)", async () => {
     const user = userEvent.setup()
     const { ApiError } = await import("@cortex/api-client")
     postMock.mockRejectedValueOnce(new ApiError(422, { message: "Bad name" }))

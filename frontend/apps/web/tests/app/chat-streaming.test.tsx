@@ -28,10 +28,7 @@ import { ToastProvider, ToastViewport, Toaster } from "@cortex/ui"
 
 import { ConversationView } from "@/app/(app)/chat/[conversationId]/ConversationView"
 import { _resetConversationSockets } from "@/hooks/chat"
-import {
-  conversationStreamStore,
-  useConversationStreamStore,
-} from "@/hooks/chat/conversationStreamStore"
+import { useConversationStreamStore } from "@/hooks/chat/conversationStreamStore"
 import { getApiClient } from "@/lib/auth/api-client"
 import { useAuthStore } from "@/lib/auth/store"
 import type { Conversation } from "@/types/conversation"
@@ -39,7 +36,7 @@ import type { Conversation } from "@/types/conversation"
 vi.mock("@/lib/auth/api-client", async () => {
   const actual =
     await vi.importActual<typeof import("@/lib/auth/api-client")>("@/lib/auth/api-client")
-  return { ...actual, getApiClient: vi.fn(), resetApiClient: vi.fn() }
+  return { ...actual, getApiClient: vi.fn() }
 })
 
 const getApiClientMock = vi.mocked(getApiClient)
@@ -91,7 +88,7 @@ function makeConversation(overrides: Partial<Conversation> = {}): Conversation {
 beforeEach(() => {
   FakeSocket.reset()
   _resetConversationSockets()
-  conversationStreamStore.resetAll()
+  useConversationStreamStore.getState().resetAll()
   vi.stubGlobal(
     "WebSocket",
     vi.fn((url: string) => new FakeSocket(url)) as unknown as typeof WebSocket,
@@ -107,7 +104,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals()
   _resetConversationSockets()
-  conversationStreamStore.resetAll()
+  useConversationStreamStore.getState().resetAll()
   useAuthStore.getState().clear()
 })
 
@@ -149,7 +146,7 @@ function makeTestQueryClient(): QueryClient {
   })
 }
 
-describe("Chat streaming integration (F4 Part 2, Tests B/C/D)", () => {
+describe("Chat streaming integration", () => {
   it("Test B: typing + Enter keeps send enabled, Shift+Enter inserts newline", async () => {
     const qc = makeTestQueryClient()
     qc.setQueryData<Conversation>(["conversations", "c-1"], makeConversation())
@@ -157,8 +154,8 @@ describe("Chat streaming integration (F4 Part 2, Tests B/C/D)", () => {
     render(<ConversationView conversationId="c-1" />, {
       wrapper: makeWrapper(qc),
     })
-    const input = screen.getByLabelText(/^message$/i)
-    const sendBtn = screen.getByRole("button", { name: /send message/i })
+    const input = screen.getByLabelText(/^your question$/i)
+    const sendBtn = screen.getByRole("button", { name: /send question/i })
     // Initially disabled (empty).
     expect(sendBtn).toBeDisabled()
     await user.type(input, "What documents are available?")
@@ -171,23 +168,19 @@ describe("Chat streaming integration (F4 Part 2, Tests B/C/D)", () => {
     expect(textarea.value).toContain("\n")
   })
 
-  it("Test C: clicking Send patches the user message + opens the WS", async () => {
+  it("Test C: clicking Send shows the question + opens the WS", async () => {
     const qc = makeTestQueryClient()
     qc.setQueryData<Conversation>(["conversations", "c-1"], makeConversation())
     const user = userEvent.setup()
     render(<ConversationView conversationId="c-1" />, {
       wrapper: makeWrapper(qc),
     })
-    const input = screen.getByLabelText(/^message$/i)
+    const input = screen.getByLabelText(/^your question$/i)
     await user.type(input, "What is Cortex?")
-    await user.click(screen.getByRole("button", { name: /send message/i }))
-    // Optimistic user message in the
-    // cache.
-    await waitFor(() => {
-      const data = qc.getQueryData<Conversation>(["conversations", "c-1"])
-      expect(data?.messages?.[0]?.role).toBe("user")
-      expect(data?.messages?.[0]?.content).toBe("What is Cortex?")
-    })
+    await user.click(screen.getByRole("button", { name: /send question/i }))
+    expect(await screen.findByRole("article", { name: "Question" })).toHaveTextContent(
+      "What is Cortex?",
+    )
     // WS opened + envelope sent.
     await waitFor(() => expect(FakeSocket.instances).toHaveLength(1))
     expect(FakeSocket.instances[0]!.url).toContain("/ws/conversations/c-1")
@@ -201,9 +194,9 @@ describe("Chat streaming integration (F4 Part 2, Tests B/C/D)", () => {
     render(<ConversationView conversationId="c-1" />, {
       wrapper: makeWrapper(qc),
     })
-    const input = screen.getByLabelText(/^message$/i)
+    const input = screen.getByLabelText(/^your question$/i)
     await user.type(input, "What is Cortex?")
-    await user.click(screen.getByRole("button", { name: /send message/i }))
+    await user.click(screen.getByRole("button", { name: /send question/i }))
     // Open the WS.
     await waitFor(() => expect(FakeSocket.instances).toHaveLength(1))
     const sock = FakeSocket.instances[0]!
@@ -230,7 +223,7 @@ describe("Chat streaming integration (F4 Part 2, Tests B/C/D)", () => {
     await waitFor(() => expect(screen.getByText("Cortex uses Postgres.")).toBeInTheDocument())
     // Spark Glow + cursor are present.
     const article = screen.getByRole("article", {
-      name: /assistant is generating/i,
+      name: /^answer$/i,
     })
     expect(article.getAttribute("data-streaming")).toBe("true")
     // Complete the turn.
@@ -248,7 +241,7 @@ describe("Chat streaming integration (F4 Part 2, Tests B/C/D)", () => {
     })
   })
 
-  it("Multi-turn: a second send uses the same conversation id (Task 31)", async () => {
+  it("Multi-turn: a second send uses the same conversation id", async () => {
     const qc = makeTestQueryClient()
     qc.setQueryData<Conversation>(
       ["conversations", "c-1"],
@@ -262,7 +255,6 @@ describe("Chat streaming integration (F4 Part 2, Tests B/C/D)", () => {
             tokenCount: 0,
             retrievedChunkIds: [],
             modelName: null,
-            agentRunId: null,
             createdAt: "2025-01-01T00:00:00.000Z",
           },
           {
@@ -273,7 +265,6 @@ describe("Chat streaming integration (F4 Part 2, Tests B/C/D)", () => {
             tokenCount: 5,
             retrievedChunkIds: [],
             modelName: "gpt-4o-mini",
-            agentRunId: null,
             createdAt: "2025-01-01T00:00:01.000Z",
           },
         ],
@@ -287,25 +278,25 @@ describe("Chat streaming integration (F4 Part 2, Tests B/C/D)", () => {
     expect(screen.getByText("What is Cortex?")).toBeInTheDocument()
     expect(screen.getByText("A knowledge engine.")).toBeInTheDocument()
     // Second turn.
-    const input = screen.getByLabelText(/^message$/i)
+    const input = screen.getByLabelText(/^your question$/i)
     await user.type(input, "What database?")
-    await user.click(screen.getByRole("button", { name: /send message/i }))
+    await user.click(screen.getByRole("button", { name: /send question/i }))
     // The conversation id is the same;
     // the same socket is reused.
     await waitFor(() => expect(FakeSocket.instances).toHaveLength(1))
     expect(FakeSocket.instances[0]!.url).toContain("/ws/conversations/c-1")
   })
 
-  it("Duplicate submit guard (Task 28): second click is a no-op", async () => {
+  it("Duplicate submit guard: second click is a no-op", async () => {
     const qc = makeTestQueryClient()
     qc.setQueryData<Conversation>(["conversations", "c-1"], makeConversation())
     const user = userEvent.setup()
     render(<ConversationView conversationId="c-1" />, {
       wrapper: makeWrapper(qc),
     })
-    const input = screen.getByLabelText(/^message$/i)
+    const input = screen.getByLabelText(/^your question$/i)
     await user.type(input, "hi")
-    const sendBtn = screen.getByRole("button", { name: /send message/i })
+    const sendBtn = screen.getByRole("button", { name: /send question/i })
     await user.click(sendBtn)
     // Wait for the socket.
     await waitFor(() => expect(FakeSocket.instances).toHaveLength(1))
@@ -331,9 +322,9 @@ describe("Chat streaming integration (F4 Part 2, Tests B/C/D)", () => {
     render(<ConversationView conversationId="c-1" />, {
       wrapper: makeToasterWrapper(qc),
     })
-    const input = screen.getByLabelText(/^message$/i)
+    const input = screen.getByLabelText(/^your question$/i)
     await user.type(input, "hi")
-    await user.click(screen.getByRole("button", { name: /send message/i }))
+    await user.click(screen.getByRole("button", { name: /send question/i }))
     await waitFor(() => expect(FakeSocket.instances).toHaveLength(1))
     const sock = FakeSocket.instances[0]!
     act(() => {
@@ -404,11 +395,7 @@ describe("Chat streaming integration (F4 Part 2, Tests B/C/D)", () => {
     // `applyEvent` for a sequence of
     // tokens produces the expected
     // joined content.
-    useConversationStreamStore.getState().beginTurn({
-      conversationId: "c-x",
-      userMessageId: "u-1",
-      content: "ignored",
-    })
+    useConversationStreamStore.getState().beginTurn("c-x", "ignored")
     useConversationStreamStore.getState().applyEvent("c-x", {
       type: "message_start",
       messageId: "a-1",

@@ -1,15 +1,4 @@
-/**
- * Toast — accessible notification built on Radix.
- *
- * **F1 scope (Task 46).** Use sparingly: error reporting, success
- * confirmations on destructive actions (delete document, revoke
- * API key), and real-time alerts from the WebSocket.
- *
- * **Imperative API.** `toast({ title, description, variant })`
- * spawns a toast from anywhere; `useToast()` exposes the
- * dismiss-all helper. The state is in-memory only — toasts are
- * ephemeral, never persisted.
- */
+/** Toast: accessible notification built on Radix. */
 
 "use client"
 
@@ -46,15 +35,14 @@ const ToastViewport = forwardRef<
 ToastViewport.displayName = ToastPrimitive.Viewport.displayName
 
 const toastVariants = cva(
-  "group pointer-events-auto relative flex w-full items-center justify-between space-x-4 overflow-hidden rounded-xl border p-4 pr-6 shadow-lg transition-all",
+  "group pointer-events-auto relative flex w-full items-center justify-between space-x-4 overflow-hidden rounded-xl border border-border-strong bg-popover p-4 pr-8 text-popover-foreground shadow-lg data-[state=open]:animate-rise-in",
   {
     variants: {
       variant: {
-        default: "border-border bg-popover text-popover-foreground",
-        destructive:
-          "destructive group border-destructive bg-destructive text-destructive-foreground",
-        success: "border-success/40 bg-popover text-popover-foreground",
-        warning: "border-warning/40 bg-popover text-popover-foreground",
+        default: "",
+        destructive: "destructive group border-destructive",
+        success: "border-success",
+        warning: "border-warning",
       },
     },
     defaultVariants: {
@@ -78,10 +66,11 @@ const ToastClose = forwardRef<
   <ToastPrimitive.Close
     ref={ref}
     className={cn(
-      "absolute right-1 top-1 rounded-md p-1 text-foreground/50 opacity-0 transition-opacity hover:text-foreground focus:opacity-100 focus:outline-none focus:ring-1 group-hover:opacity-100",
+      "absolute right-1 top-1 rounded-md p-1 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
       className,
     )}
     toast-close=""
+    aria-label="Close"
     {...props}
   >
     <X className="h-4 w-4" />
@@ -103,7 +92,7 @@ const ToastDescription = forwardRef<
 >(({ className, ...props }, ref) => (
   <ToastPrimitive.Description
     ref={ref}
-    className={cn("text-sm opacity-90", className)}
+    className={cn("text-sm text-muted-foreground", className)}
     {...props}
   />
 ))

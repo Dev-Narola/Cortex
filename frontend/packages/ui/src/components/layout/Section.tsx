@@ -1,18 +1,6 @@
-/**
- * Section — a labelled grouping inside a page.
- *
- * **F1 Part 4 (Task 36).** Optional `title` +
- * `description` row at the top, then any children. Used
- * for: Settings sub-sections ("Profile", "Notifications",
- * "Sessions"), the Dashboard's "Recent activity" /
- * "Workspace usage" zones, the Documents page's
- * "Filters" / "Results" zones.
- *
- * **Spacing.** Vertical gap-6 between sections (matches
- * `PageContent`).
- */
+/** Section: a strong line, a title below it, then the content. Lines part the page, not boxes. */
 
-import type { HTMLAttributes, ReactNode } from "react"
+import { type HTMLAttributes, type ReactNode, useId } from "react"
 
 import { cn } from "../../utils/cn"
 
@@ -33,11 +21,11 @@ const Section = ({
   children,
   ...props
 }: SectionProps) => {
-  const generatedId =
-    labelledBy ?? (title ? `section-${Math.random().toString(36).slice(2, 9)}` : undefined)
+  const id = useId()
+  const generatedId = labelledBy ?? (title ? id : undefined)
   return (
     <section
-      className={cn("flex flex-col gap-4", className)}
+      className={cn("flex flex-col gap-4 border-t border-foreground pt-3", className)}
       aria-labelledby={generatedId}
       {...props}
     >
@@ -45,10 +33,7 @@ const Section = ({
         <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
           <div className="min-w-0 flex-1 space-y-1">
             {title ? (
-              <h2
-                id={generatedId}
-                className="font-display text-lg font-semibold tracking-tight text-foreground"
-              >
+              <h2 id={generatedId} className="text-[0.9375rem] font-semibold text-foreground">
                 {title}
               </h2>
             ) : null}

@@ -1,318 +1,131 @@
 /**
- * GraphCanvas2D — the 2D fallback for the Knowledge Graph Explorer.
- *
- * **F9 Part 2.** When `useGraphCapability()` returns `"2d"`, the
- * explorer renders this component in place of the R3F
- * `GraphCanvas`. The 2D fallback is a pure SVG radial layout:
- *
- *   - The selected (root) entity sits at the centre.
- *   - First-degree neighbours form the inner ring.
- *   - Second-degree neighbours form the outer ring.
- *   - Edges are drawn as straight lines from the centre
- *     outwards (or between rings for cross-ring links).
- *
- * **Why radial, not full force-directed.** A real force-
- * directed layout needs a physics loop (which means an
- * `useEffect` + `requestAnimationFrame` + per-frame state).
- * A radial layout is deterministic given the input data, fits
- * in a single render pass, and matches the F9 P2 spirit:
- * the fallback is "a graph that conveys the same information",
- * not a perfect replica of the 3D experience. The radial
- * pattern is what most mobile graph UIs (GitHub, etc.) ship.
- *
- * **What the 2D fallback preserves from the 3D canvas.**
- *   - Same data shape (`GraphData`).
- *   - Same node states (`default` / `selected` / `dimmed` /
- *     `active-path`).
- *   - Same active-path colour treatment (Ember for active-path
- *     nodes, Spark-tinted stroke for active-path edges).
- *   - Same `onSelect` callback contract.
- *
- * **What the 2D fallback does NOT need.**
- *   - Camera (no orbit / pan / zoom).
- *   - WebGL / R3F / Three.js.
- *   - Continuous animation. The radial layout is static.
- *
- * **Reduced motion.** Already honoured by `useGraphCapability()`:
- * a user with `prefers-reduced-motion: reduce` lands here
- * automatically (so they never experience the 3D damping).
- *
- * **Performance.** Pure SVG, no animations, no per-frame work.
- * A 200-node graph renders in <16ms. The exploration page's
- * `applyGraphLimits` cap (Part 4) already trims the graph
- * to a renderable size, so this component never has to
- * worry about pathological inputs.
+ * The simplified view, for small screens, less motion and weak devices: an SVG with rings around
+ * one entity. It is as large as its names need, and scrolls inside its own box.
  */
 
-import { type ReactNode, useMemo } from "react"
+"use client"
 
-import { GRAPH_2D_VIEWPORT_THRESHOLD_PX, useGraphCapability } from "@/lib/graph/graph-capability"
+import { type ReactNode, useEffect, useMemo, useRef } from "react"
 
-import { ACTIVE_PATH_COLOR, SELECTED_COLOR, typeColorFor } from "./colors"
-import type { GraphData, GraphNodeState } from "./types"
+import { cn } from "@cortex/ui"
 
-export interface GraphCanvas2DProps {
-  data: GraphData
-  /** Currently selected node id. */
-  selectedNodeId: string | null
-  /** Ids of nodes on the active traversal path. */
-  activePathEntityIds?: ReadonlySet<string>
-  /** Ids of relations on the active traversal path. */
-  activePathRelationIds?: ReadonlySet<string>
-  /** Click handler — fired when the user taps a node. */
-  onSelect: (id: string) => void
-  /** Click handler — fired when the user taps an edge. */
-  onEdgeSelect?: (relationId: string) => void
-  /** Optional passthrough className. */
-  className?: string
+import { DIMMED_OPACITY, edgeToken, nodeStates, nodeToken } from "./graph-style"
+import type { GraphCanvasProps, GraphData } from "./types"
+
+const FIRST_RING = 112
+const RING_GAP = 80
+/** Width on a ring that one name needs, and the space for names around the last ring. */
+const NAME_WIDTH = 104
+const MARGIN = 72
+const MAX_NAME = 18
+
+interface Layout {
+  centerId: string | null
+  /** Distance from the centre, per node. */
+  places: Map<string, { x: number; y: number }>
+  size: number
 }
 
-/** ViewBox for the radial layout. The viewBox is square;
- *  the consuming element decides the actual on-screen size. */
-const VIEWBOX_SIZE = 800
-const CENTRE = VIEWBOX_SIZE / 2
-const FIRST_RING_RADIUS = 220
-const SECOND_RING_RADIUS = 360
-const NODE_RADIUS_DEFAULT = 10
-const NODE_RADIUS_SELECTED = 14
-const NODE_RADIUS_ACTIVE = 14
-
-/**
- * Compute the layout: which ring each node belongs to, and
- * the (x, y) coordinate for that node. The root sits at the
- * centre. Direct neighbours of the root sit on the first ring.
- * Second-degree neighbours sit on the outer ring.
- */
-interface PositionedNode {
-  id: string
-  label: string
-  x: number
-  y: number
-  state: GraphNodeState
-  type: string
-}
-
-function layoutNodes(
-  data: GraphData,
-  selectedNodeId: string | null,
-  activePathEntityIds: ReadonlySet<string> | undefined,
-): { nodes: PositionedNode[]; rootId: string | null } {
-  // The "root" of the radial layout is the selected
-  // node. If nothing is selected we pick the first
-  // node (so the layout always renders *something*).
-  const degree = new Map<string, number>()
-  for (const e of data.edges) {
-    degree.set(e.source, (degree.get(e.source) ?? 0) + 1)
-    degree.set(e.target, (degree.get(e.target) ?? 0) + 1)
+/** The selected (or best connected) entity, its neighbours around it, then everything else. */
+function layoutRings({ nodes, edges }: GraphData, selectedId: string | null): Layout {
+  const neighbours = new Map<string, Set<string>>(nodes.map((n) => [n.id, new Set()]))
+  for (const { source, target } of edges) {
+    neighbours.get(source)?.add(target)
+    neighbours.get(target)?.add(source)
   }
-  const hub = data.nodes.reduce<string | null>(
-    (best, n) => (best === null || (degree.get(n.id) ?? 0) > (degree.get(best) ?? 0) ? n.id : best),
-    null,
-  )
-  const rootId = selectedNodeId ?? hub
-  if (!rootId) return { nodes: [], rootId: null }
+  const linksOf = (id: string) => neighbours.get(id)?.size ?? 0
+  const center =
+    nodes.find((n) => n.id === selectedId) ??
+    [...nodes].sort((a, b) => linksOf(b.id) - linksOf(a.id))[0]
+  if (!center) return { centerId: null, places: new Map(), size: 0 }
 
-  // First ring: nodes directly connected to the root.
-  const firstRing = new Set<string>()
-  for (const edge of data.edges) {
-    if (edge.source === rootId) firstRing.add(edge.target)
-    else if (edge.target === rootId) firstRing.add(edge.source)
-  }
-
-  // Second ring: nodes connected to a first-ring node
-  // (excluding the root + first-ring).
-  const secondRing = new Set<string>()
-  for (const edge of data.edges) {
-    const isFirstRingEdge =
-      (edge.source === rootId && firstRing.has(edge.target)) ||
-      (edge.target === rootId && firstRing.has(edge.source))
-    if (isFirstRingEdge) continue
-    if (edge.source === rootId || edge.target === rootId) continue
-    if (firstRing.has(edge.source) && !firstRing.has(edge.target)) {
-      secondRing.add(edge.target)
-    } else if (firstRing.has(edge.target) && !firstRing.has(edge.source)) {
-      secondRing.add(edge.source)
-    }
-  }
-
-  const nodeIndex = new Map(data.nodes.map((n) => [n.id, n]))
-  const hasSelection = selectedNodeId !== null
-
-  // Compute positions.
-  const positions: PositionedNode[] = []
-  const placeOnRing = (ids: string[], radius: number, startAngle = -Math.PI / 2) => {
-    if (ids.length === 0) return
-    const step = (2 * Math.PI) / ids.length
-    ids.forEach((id, i) => {
-      const node = nodeIndex.get(id)
-      if (!node) return
-      const angle = startAngle + step * i
-      const x = CENTRE + radius * Math.cos(angle)
-      const y = CENTRE + radius * Math.sin(angle)
-      const state = stateFor(id, selectedNodeId, hasSelection, activePathEntityIds)
-      positions.push({
-        id: node.id,
-        label: node.label,
-        x,
-        y,
-        state,
-        type: node.type,
+  const near = neighbours.get(center.id) ?? new Set()
+  const others = nodes.filter((n) => n.id !== center.id)
+  const places = new Map([[center.id, { x: 0, y: 0 }]])
+  let radius = FIRST_RING
+  for (const group of [
+    others.filter((n) => near.has(n.id)),
+    others.filter((n) => !near.has(n.id)),
+  ]) {
+    for (let placed = 0; placed < group.length; radius += RING_GAP) {
+      const ring = group.slice(placed, placed + Math.floor((2 * Math.PI * radius) / NAME_WIDTH))
+      ring.forEach((n, i) => {
+        const angle = (2 * Math.PI * i) / ring.length - Math.PI / 2
+        places.set(n.id, { x: radius * Math.cos(angle), y: radius * Math.sin(angle) })
       })
-    })
-  }
-
-  // Root at the centre.
-  const root = nodeIndex.get(rootId)
-  if (root) {
-    positions.push({
-      id: root.id,
-      label: root.label,
-      x: CENTRE,
-      y: CENTRE,
-      state: stateFor(root.id, selectedNodeId, hasSelection, activePathEntityIds),
-      type: root.type,
-    })
-  }
-  // Overview: entities beyond two hops (or disconnected) join the outer ring,
-  // so the whole graph is visible without a selection.
-  if (!hasSelection) {
-    for (const n of data.nodes) {
-      if (n.id !== rootId && !firstRing.has(n.id)) secondRing.add(n.id)
+      placed += ring.length
     }
   }
-  placeOnRing([...firstRing], FIRST_RING_RADIUS)
-  placeOnRing([...secondRing], SECOND_RING_RADIUS, -Math.PI / 4)
-
-  return { nodes: positions, rootId }
-}
-
-/**
- * Resolve a node's visual state from the current selection
- * + the active path. Mirrors the R3F canvas's logic so the
- * 2D fallback is visually consistent.
- */
-function stateFor(
-  nodeId: string,
-  selectedNodeId: string | null,
-  hasSelection: boolean,
-  activePathEntityIds: ReadonlySet<string> | undefined,
-): GraphNodeState {
-  if (activePathEntityIds?.has(nodeId)) return "active-path"
-  if (nodeId === selectedNodeId) return "selected"
-  if (hasSelection) return "dimmed"
-  return "default"
-}
-
-function nodeFill(state: GraphNodeState, type: string): string {
-  if (state === "active-path") return ACTIVE_PATH_COLOR
-  if (state === "selected") return SELECTED_COLOR
-  return typeColorFor(type)
-}
-
-function edgeStrokeClass(isActive: boolean, hasSelection: boolean): string {
-  if (isActive) return "stroke-ember-500"
-  if (hasSelection) return "stroke-border"
-  return "stroke-border-strong"
-}
-
-function nodeRadius(state: GraphNodeState): number {
-  if (state === "selected") return NODE_RADIUS_SELECTED
-  if (state === "active-path") return NODE_RADIUS_ACTIVE
-  return NODE_RADIUS_DEFAULT
+  return { centerId: center.id, places, size: 2 * (radius - RING_GAP + MARGIN) }
 }
 
 export function GraphCanvas2D({
   data,
   selectedNodeId,
-  activePathEntityIds,
-  activePathRelationIds,
+  activeEdgeId,
   onSelect,
   onEdgeSelect,
-  className,
-}: GraphCanvas2DProps): ReactNode {
-  // Hook into the capability so the SSR shell + the first
-  // client render agree on what's coming. The capability
-  // hook returns "unknown" on the server, then resolves to
-  // either "2d" or "3d" after hydration. The explorer
-  // already uses this to gate which component to mount.
-  // The hook call here is for diagnostic purposes (the
-  // attribute is exposed for tests + dev tools).
-  const capability = useGraphCapability()
-
-  const { nodes, rootId } = useMemo(
-    () => layoutNodes(data, selectedNodeId, activePathEntityIds),
-    [data, selectedNodeId, activePathEntityIds],
+}: GraphCanvasProps): ReactNode {
+  const scroller = useRef<HTMLDivElement>(null)
+  const { centerId, places, size } = useMemo(
+    () => layoutRings(data, selectedNodeId),
+    [data, selectedNodeId],
+  )
+  const states = useMemo(
+    () => nodeStates(data, selectedNodeId, activeEdgeId),
+    [data, selectedNodeId, activeEdgeId],
   )
 
-  const nodeMap = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes])
-  const hasSelection = selectedNodeId !== null
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new centre or size moves the middle
+  useEffect(() => {
+    const el = scroller.current
+    if (!el) return
+    el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2
+    el.scrollTop = (el.scrollHeight - el.clientHeight) / 2
+  }, [centerId, size])
 
   return (
     <div
-      role="application"
-      aria-label="Knowledge graph (2D fallback)"
+      ref={scroller}
+      // biome-ignore lint/a11y/useSemanticElements: a fieldset is for form fields
+      role="group"
+      aria-label="Knowledge graph, simplified view"
       data-testid="graph-canvas-2d"
-      data-capability={capability}
-      data-node-count={nodes.length}
-      className={`relative h-full w-full overflow-hidden bg-background ${className ?? ""}`}
+      className="h-full w-full overflow-auto"
     >
-      <svg
-        viewBox={`0 0 ${VIEWBOX_SIZE} ${VIEWBOX_SIZE}`}
-        xmlns="http://www.w3.org/2000/svg"
-        preserveAspectRatio="xMidYMid meet"
-        aria-hidden="true"
-        focusable="false"
-        className="h-full w-full"
-      >
-        {/* Edges first so they sit behind the nodes. */}
-        <g>
+      <div className="grid min-h-full w-max min-w-full place-items-center">
+        {/* biome-ignore lint/a11y/noSvgWithoutTitle: the group around it has the name */}
+        <svg width={size} height={size} viewBox={`${-size / 2} ${-size / 2} ${size} ${size}`}>
           {data.edges.map((edge) => {
-            const source = nodeMap.get(edge.source)
-            const target = nodeMap.get(edge.target)
-            if (!source || !target) return null
-            // Skip edges that don't connect any
-            // rendered node (some second-degree
-            // nodes fall off the outer ring).
-            if (!nodeMap.has(edge.source) || !nodeMap.has(edge.target)) {
-              return null
-            }
-            const isActive = activePathRelationIds?.has(edge.id) ?? false
+            const from = places.get(edge.source)
+            const to = places.get(edge.target)
+            if (!from || !to) return null
+            const active = edge.id === activeEdgeId
             return (
+              // biome-ignore lint/a11y/useKeyWithClickEvents: the panel lists the same relations
               <line
                 key={edge.id}
-                x1={source.x}
-                y1={source.y}
-                x2={target.x}
-                y2={target.y}
-                strokeWidth={isActive ? 2.5 : 1.25}
-                className={edgeStrokeClass(isActive, hasSelection)}
+                x1={from.x}
+                y1={from.y}
+                x2={to.x}
+                y2={to.y}
+                strokeWidth={active ? 2 : 1}
+                className="cursor-pointer"
+                style={{ stroke: `var(${edgeToken(active)})` }}
                 onClick={() => onEdgeSelect?.(edge.id)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault()
-                    onEdgeSelect?.(edge.id)
-                  }
-                }}
-                style={{ cursor: onEdgeSelect ? "pointer" : "default" }}
               />
             )
           })}
-        </g>
-
-        {/* Nodes. */}
-        <g>
-          {nodes.map((node) => {
-            const r = nodeRadius(node.state)
+          {data.nodes.map((node) => {
+            const place = places.get(node.id)
+            if (!place) return null
+            const state = states.get(node.id) ?? "default"
+            const focused = state === "selected" || state === "traced"
+            const r = focused ? 11 : 7
             return (
-              // SVG
-              // <g> can't be replaced with a real <button>
-              // without losing the radial layout's nested
-              // <circle> + <text>. `role="button"` +
-              // `tabIndex={0}` + `aria-label` + Enter/Space
-              // handlers is the WAI-ARIA SVG pattern.
               <g
                 key={node.id}
-                transform={`translate(${node.x}, ${node.y})`}
+                transform={`translate(${place.x}, ${place.y})`}
                 onClick={() => onSelect(node.id)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
@@ -321,78 +134,43 @@ export function GraphCanvas2D({
                   }
                 }}
                 tabIndex={0}
-                // biome-ignore lint/a11y/useSemanticElements: SVG
-                // <g> can't be replaced with a real <button>
-                // without losing the radial layout's nested
-                // <circle> + <text>. `role="button"` +
-                // `tabIndex={0}` + `aria-label` + Enter/Space
-                // handlers is the WAI-ARIA SVG pattern.
+                // biome-ignore lint/a11y/useSemanticElements: an SVG cannot hold a <button>
                 role="button"
                 aria-label={`Select ${node.label}`}
-                style={{ cursor: "pointer" }}
                 data-testid={`graph-2d-node-${node.id}`}
-                data-state={node.state}
+                data-state={state}
+                className="group cursor-pointer outline-none"
               >
-                {/* Hit area — slightly larger than the
-                    visual so the touch target is
-                    comfortable (F9 P2's touch target
-                    rule). */}
-                <circle r={Math.max(r + 6, 18)} fill="transparent" />
+                {/* A finger needs more room than the dot. */}
+                <circle
+                  r={22}
+                  fill="transparent"
+                  className="group-focus-visible:stroke-ring"
+                  strokeWidth={2}
+                />
                 <circle
                   r={r}
-                  fill={nodeFill(node.state, node.type)}
-                  fillOpacity={node.state === "dimmed" ? 0.35 : 1}
-                  className="stroke-card"
-                  strokeWidth={node.state === "selected" ? 4 : 2}
+                  style={{ fill: `var(${nodeToken(state, node.type)})` }}
+                  fillOpacity={state === "dimmed" ? DIMMED_OPACITY : 1}
                 />
-                {/* Label. We always render the label
-                    on the SVG; on the radial layout
-                    the per-node label is the primary
-                    identification. Truncation is
-                    handled at the visual layer
-                    (SVG <text> + textLength). */}
                 <text
-                  y={r + 18}
+                  y={r + 16}
                   textAnchor="middle"
-                  className="fill-foreground text-[13px] font-medium"
+                  strokeWidth={3}
+                  className={cn(
+                    "fill-foreground stroke-background text-xs [paint-order:stroke]",
+                    focused && "font-semibold",
+                  )}
                 >
-                  {node.label.length > 18 ? `${node.label.slice(0, 17)}…` : node.label}
+                  {node.label.length > MAX_NAME
+                    ? `${node.label.slice(0, MAX_NAME - 1)}…`
+                    : node.label}
                 </text>
               </g>
             )
           })}
-        </g>
-      </svg>
-
-      {/* Mode notice — pinned to the bottom of the
-          canvas so the user always knows they're
-          looking at the 2D fallback (and why).
-          This is the F9 P2 "show the user
-          why" requirement. */}
-      <output
-        aria-live="polite"
-        data-testid="graph-2d-mode-notice"
-        className="pointer-events-none absolute bottom-4 left-1/2 z-10 -translate-x-1/2"
-      >
-        <div className="glass max-w-xs rounded-2xl px-3.5 py-2 text-center text-xs text-muted-foreground shadow-md">
-          Simplified 2D view (screens under {GRAPH_2D_VIEWPORT_THRESHOLD_PX}px, reduced motion, or
-          low-power devices). Tap an entity to centre it.
-        </div>
-      </output>
-
-      {/* Root label — pinned to the top-left so the
-          user can always see what the centre node
-          represents. The detail panel to the right
-          carries the same data; this is the canvas-
-          level identification. */}
-      {rootId ? (
-        <div
-          data-testid="graph-2d-root-label"
-          className="glass pointer-events-none absolute left-4 top-16 z-10 rounded-full px-3 py-1 text-xs text-muted-foreground shadow-sm"
-        >
-          root · {nodeMap.get(rootId)?.label ?? rootId}
-        </div>
-      ) : null}
+        </svg>
+      </div>
     </div>
   )
 }

@@ -1,13 +1,3 @@
-/**
- * DropdownMenu — unit tests.
- *
- * F1 Part 3 (Task 25).
- *
- * **Scope.** Render the trigger and confirm the menu
- * content is hidden until opened. The full keyboard nav
- * is covered by Radix + e2e.
- */
-
 import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { LogOut, Settings, User } from "lucide-react"

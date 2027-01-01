@@ -1,36 +1,11 @@
-/**
- * useConversationStream — F4 Part 2 (Task 19).
- *
- * Mirrors the F3 Part 4 `useIngestionStatus`
- * test. The hook is the lifecycle owner of
- * the per-conversation WebSocket; the tests
- * exercise the refcount + the
- * store-driving effect.
- *
- * **Coverage.**
- *   - First mount opens one socket.
- *   - The URL is `{NEXT_PUBLIC_WS_URL}/ws/conversations/{id}?token=…`.
- *   - The store's `connectionState` mirrors
- *     the socket's state.
- *   - A second mount on the SAME id
- *     refcounts (no second socket).
- *   - The last unmount disconnects.
- *   - When the store flips to `sending`,
- *     the hook opens the socket + sends
- *     the queued `pendingContent`.
- *   - WS events flow into the store
- *     (token → `content` accumulator,
- *     message_complete → `completed`).
- */
+/** useConversationStream: one shared socket per conversation, and its events in the store. */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, renderHook, waitFor } from "@testing-library/react"
+import { StrictMode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import {
-  conversationStreamStore,
-  useConversationStreamStore,
-} from "@/hooks/chat/conversationStreamStore"
+import { useConversationStreamStore } from "@/hooks/chat/conversationStreamStore"
 import {
   _resetConversationSockets,
   useConversationStream,
@@ -70,13 +45,14 @@ class FakeSocket {
 beforeEach(() => {
   FakeSocket.reset()
   _resetConversationSockets()
-  conversationStreamStore.resetAll()
+  useConversationStreamStore.getState().resetAll()
   vi.stubGlobal(
     "WebSocket",
     vi.fn((url: string) => new FakeSocket(url)) as unknown as typeof WebSocket,
   )
   useAuthStore.setState({
     accessToken: "tok-1",
+    expiresAt: Date.now() + 3_600_000,
     hydrated: true,
     restored: true,
     isRestoring: false,
@@ -87,7 +63,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.useRealTimers()
   _resetConversationSockets()
-  conversationStreamStore.resetAll()
+  useConversationStreamStore.getState().resetAll()
   useAuthStore.getState().clear()
 })
 
@@ -97,23 +73,16 @@ function makeWrapper(qc: QueryClient) {
   )
 }
 
-describe("useConversationStream (Task 19)", () => {
+describe("useConversationStream", () => {
   it("opens one socket with the correct URL when a turn starts", async () => {
     const qc = new QueryClient()
     const { result, unmount } = renderHook(() => useConversationStream("c-1"), {
       wrapper: makeWrapper(qc),
     })
-    // The socket is opened lazily — only
-    // when a turn starts. Verify the
-    // pre-flight state, then begin a turn
-    // and check the URL.
+    // The socket opens only when a turn starts.
     expect(result.current.stream.status).toBe("idle")
     act(() => {
-      conversationStreamStore.beginTurn({
-        conversationId: "c-1",
-        userMessageId: "um-1",
-        content: "What is Cortex?",
-      })
+      useConversationStreamStore.getState().beginTurn("c-1", "What is Cortex?")
     })
     await waitFor(() => expect(FakeSocket.instances).toHaveLength(1))
     const url = FakeSocket.instances[0]!.url
@@ -131,14 +100,9 @@ describe("useConversationStream (Task 19)", () => {
       wrapper: makeWrapper(qc),
     })
     act(() => {
-      conversationStreamStore.beginTurn({
-        conversationId: "c-1",
-        userMessageId: "um-1",
-        content: "hi",
-      })
+      useConversationStreamStore.getState().beginTurn("c-1", "hi")
     })
     await waitFor(() => expect(FakeSocket.instances).toHaveLength(1))
-    // No second socket.
     expect(FakeSocket.instances).toHaveLength(1)
     a.unmount()
     b.unmount()
@@ -153,17 +117,27 @@ describe("useConversationStream (Task 19)", () => {
       wrapper: makeWrapper(qc),
     })
     act(() => {
-      conversationStreamStore.beginTurn({
-        conversationId: "c-1",
-        userMessageId: "um-1",
-        content: "hi",
-      })
+      useConversationStreamStore.getState().beginTurn("c-1", "hi")
     })
     await waitFor(() => expect(FakeSocket.instances).toHaveLength(1))
     a.unmount()
     expect(FakeSocket.instances[0]!.closed).toBe(false)
     b.unmount()
-    expect(FakeSocket.instances[0]!.closed).toBe(true)
+    await waitFor(() => expect(FakeSocket.instances[0]!.closed).toBe(true))
+  })
+
+  it("sends a question from before the mount once, also when React mounts twice", async () => {
+    useConversationStreamStore.getState().beginTurn("c-1", "What is Cortex?")
+    const qc = new QueryClient()
+    const { result } = renderHook(() => useConversationStream("c-1"), {
+      wrapper: ({ children }) => <StrictMode>{makeWrapper(qc)({ children })}</StrictMode>,
+    })
+    await waitFor(() => expect(FakeSocket.instances).toHaveLength(1))
+    act(() => FakeSocket.instances[0]!.dispatch("open", {}))
+    await new Promise((r) => setTimeout(r, 20))
+    expect(FakeSocket.instances).toHaveLength(1)
+    expect(FakeSocket.instances[0]!.sent).toHaveLength(1)
+    expect(result.current.stream.status).toBe("sending")
   })
 
   it("drives the socket when the store flips to sending", async () => {
@@ -172,14 +146,9 @@ describe("useConversationStream (Task 19)", () => {
       wrapper: makeWrapper(qc),
     })
     act(() => {
-      conversationStreamStore.beginTurn({
-        conversationId: "c-1",
-        userMessageId: "um-1",
-        content: "What is Cortex?",
-      })
+      useConversationStreamStore.getState().beginTurn("c-1", "What is Cortex?")
     })
     await waitFor(() => expect(FakeSocket.instances).toHaveLength(1))
-    // Open the socket.
     act(() => {
       FakeSocket.instances[0]!.dispatch("open", {})
     })
@@ -191,11 +160,6 @@ describe("useConversationStream (Task 19)", () => {
         content: "What is Cortex?",
       })
     })
-    // And the connection state is now `open`.
-    await waitFor(() => {
-      const conn = useConversationStreamStore.getState().connections.get("c-1")
-      expect(conn).toBe("open")
-    })
     unmount()
   })
 
@@ -205,17 +169,12 @@ describe("useConversationStream (Task 19)", () => {
       wrapper: makeWrapper(qc),
     })
     act(() => {
-      conversationStreamStore.beginTurn({
-        conversationId: "c-1",
-        userMessageId: "um-1",
-        content: "hi",
-      })
+      useConversationStreamStore.getState().beginTurn("c-1", "hi")
     })
     await waitFor(() => expect(FakeSocket.instances).toHaveLength(1))
     act(() => {
       FakeSocket.instances[0]!.dispatch("open", {})
     })
-    // Three tokens in order.
     act(() => {
       FakeSocket.instances[0]!.dispatch("message", {
         data: JSON.stringify({ type: "message_start", message_id: "a-1" }),
@@ -254,11 +213,7 @@ describe("useConversationStream (Task 19)", () => {
       wrapper: makeWrapper(qc),
     })
     act(() => {
-      conversationStreamStore.beginTurn({
-        conversationId: "c-1",
-        userMessageId: "um-1",
-        content: "hi",
-      })
+      useConversationStreamStore.getState().beginTurn("c-1", "hi")
     })
     await waitFor(() => expect(FakeSocket.instances).toHaveLength(1))
     act(() => {
@@ -281,17 +236,47 @@ describe("useConversationStream (Task 19)", () => {
     unmount()
   })
 
-  it("ignores a second beginTurn while a turn is in flight (Task 28)", async () => {
+  it("shows an interrupted answer when the socket drops mid-answer, and does not reconnect", async () => {
+    renderHook(() => useConversationStream("c-1"), { wrapper: makeWrapper(new QueryClient()) })
+    act(() => {
+      useConversationStreamStore.getState().beginTurn("c-1", "hi")
+    })
+    await waitFor(() => expect(FakeSocket.instances).toHaveLength(1))
+    act(() => {
+      const sock = FakeSocket.instances[0]!
+      sock.dispatch("open", {})
+      sock.dispatch("message", { data: JSON.stringify({ type: "message_start", message_id: "a" }) })
+      sock.dispatch("message", { data: JSON.stringify({ type: "token", content: "Half" }) })
+      sock.dispatch("close", { code: 1006 })
+    })
+    const stream = useConversationStreamStore.getState().streams.get("c-1")
+    expect(stream).toMatchObject({ status: "interrupted", content: "Half" })
+    expect(FakeSocket.instances).toHaveLength(1)
+  })
+
+  it("keeps the server's error when the socket closes after it", async () => {
+    renderHook(() => useConversationStream("c-1"), { wrapper: makeWrapper(new QueryClient()) })
+    act(() => {
+      useConversationStreamStore.getState().beginTurn("c-1", "hi")
+    })
+    await waitFor(() => expect(FakeSocket.instances).toHaveLength(1))
+    act(() => {
+      const sock = FakeSocket.instances[0]!
+      sock.dispatch("open", {})
+      sock.dispatch("message", { data: JSON.stringify({ type: "error", code: "UNAUTHORIZED" }) })
+      sock.dispatch("close", { code: 4401 })
+    })
+    const stream = useConversationStreamStore.getState().streams.get("c-1")
+    expect(stream).toMatchObject({ status: "error", error: { code: "UNAUTHORIZED" } })
+  })
+
+  it("ignores a second beginTurn while a turn is in flight", async () => {
     const qc = new QueryClient()
     const { unmount } = renderHook(() => useConversationStream("c-1"), {
       wrapper: makeWrapper(qc),
     })
     act(() => {
-      conversationStreamStore.beginTurn({
-        conversationId: "c-1",
-        userMessageId: "um-1",
-        content: "first",
-      })
+      useConversationStreamStore.getState().beginTurn("c-1", "first")
     })
     await waitFor(() => expect(FakeSocket.instances).toHaveLength(1))
     act(() => {
@@ -299,16 +284,8 @@ describe("useConversationStream (Task 19)", () => {
     })
     await waitFor(() => expect(FakeSocket.instances[0]!.sent).toHaveLength(1))
     act(() => {
-      conversationStreamStore.beginTurn({
-        conversationId: "c-1",
-        userMessageId: "um-2",
-        content: "second (should be dropped)",
-      })
+      useConversationStreamStore.getState().beginTurn("c-1", "second (should be dropped)")
     })
-    // The second beginTurn is a no-op: the
-    // store stays in `sending`, and the
-    // socket did NOT receive a second
-    // envelope.
     expect(FakeSocket.instances[0]!.sent).toHaveLength(1)
     unmount()
   })

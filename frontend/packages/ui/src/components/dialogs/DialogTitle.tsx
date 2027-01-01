@@ -1,13 +1,4 @@
-/**
- * DialogTitle — accessible modal title.
- *
- * **F1 Part 3 (Task 22).** Renders as an `<h2>` by default.
- * Radix wires this to `aria-labelledby` on the content root
- * so screen readers announce the title when the modal opens.
- *
- * **Custom element.** Pass `asChild` to render a different
- * element (e.g. a `<div>` inside a custom header).
- */
+/** DialogTitle: accessible modal title. */
 
 "use client"
 

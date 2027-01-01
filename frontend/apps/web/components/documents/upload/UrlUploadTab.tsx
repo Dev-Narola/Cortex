@@ -1,23 +1,10 @@
-/**
- * UrlUploadTab — single-URL input for the upload
- * modal.
- *
- * **F3 Part 3 (Task 22).** Captures a URL + validates
- * it via `lib/documents/upload.schema`.
- *
- * **Backend.** Submitted to `POST /api/v1/documents/url`
- * by the modal; the server fetches and queues the page.
- *
- * **Validation.** Zod runs on change + on submit;
- * errors render below the input in the F1
- * form-error style.
- */
+/** The address field of the upload dialog. The server fetches the page or file. */
 
 "use client"
 
 import { type ReactNode, useId } from "react"
 
-import { Icon, Input, Label, Text } from "@cortex/ui"
+import { Input, Label } from "@cortex/ui"
 
 export interface UrlUploadTabProps {
   value: string
@@ -30,33 +17,26 @@ export function UrlUploadTab({ value, onChange, error, disabled }: UrlUploadTabP
   const id = useId()
   return (
     <div className="space-y-2">
-      <Label htmlFor={id}>Document URL</Label>
-      <div className="relative">
-        <Icon
-          name="Link"
-          className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
-        />
-        <Input
-          id={id}
-          type="url"
-          inputMode="url"
-          autoComplete="off"
-          placeholder="https://example.com/spec.pdf"
-          value={value}
-          onChange={(e) => onChange(e.currentTarget.value)}
-          disabled={disabled}
-          aria-invalid={Boolean(error) || undefined}
-          aria-describedby={error ? `${id}-error` : undefined}
-          className="h-10 pl-8"
-        />
-      </div>
+      <Label htmlFor={id}>Address of the page or file</Label>
+      <Input
+        id={id}
+        type="url"
+        inputMode="url"
+        autoComplete="off"
+        placeholder="https://example.com/spec.pdf"
+        value={value}
+        onChange={(e) => onChange(e.currentTarget.value)}
+        disabled={disabled}
+        state={error ? "error" : "default"}
+        aria-describedby={`${id}-hint ${id}-error`}
+      />
       {error ? (
-        <Text id={`${id}-error`} tone="destructive" size="sm" role="alert">
+        <p id={`${id}-error`} role="alert" className="text-sm text-destructive">
           {error}
-        </Text>
+        </p>
       ) : null}
-      <p className="text-xs text-muted-foreground">
-        Paste a public https:// URL. PDF, DOCX, TXT, or Markdown only.
+      <p id={`${id}-hint`} className="text-sm text-muted-foreground">
+        A public https:// address of a web page, or of a PDF, Word, Markdown or text file.
       </p>
     </div>
   )

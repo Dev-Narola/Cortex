@@ -3,8 +3,7 @@
  *
  * Verifies the three sub-states (normal /
  * renaming / deleting) and the prop-driven
- * side-states (rename error, delete error,
- * isRenaming, isDeleting). We don't re-test the
+ * side-states (rename error, isRenaming). We don't re-test the
  * ActionMenu / InlineRename / DeleteConfirmation
  * internals here — they have their own tests.
  */
@@ -48,10 +47,8 @@ beforeEach(() => {
     accessToken: "x",
     refreshToken: "y",
     user: { id: "u-1", email: "u@example.com", role: "owner", tenantId: "t-1" },
-    tenant: { id: "t-1", slug: "acme" },
-    isOnboarded: true,
+    tenant: { id: "t-1", slug: "acme", name: "Acme" },
     expiresAt: null,
-    loading: false,
     hydrated: true,
     restored: true,
     isRestoring: false,
@@ -114,56 +111,47 @@ describe("ConversationListItem", () => {
   })
 
   it("returns to normal mode when the rename is cancelled", async () => {
-    const onRenameCancel = vi.fn()
     const user = userEvent.setup()
     render(
       <ConversationListItem
         conversation={makeConversation({ title: "Title" })}
         activeConversationId={null}
-        onRenameCancel={onRenameCancel}
       />,
       { wrapper: makeWrapper() },
     )
     await user.click(screen.getByRole("button", { name: /open conversation actions/i }))
     await user.click(screen.getByRole("menuitem", { name: /rename/i }))
-    const input = screen.getByLabelText(/conversation title/i)
-    input.focus()
+    // The closing menu must not take the focus away from the field.
+    expect(screen.getByLabelText(/conversation title/i)).toHaveFocus()
     await user.keyboard("{Escape}")
-    expect(onRenameCancel).toHaveBeenCalled()
     // Back to the navigation anchor.
     expect(screen.getByRole("link", { name: /title/i })).toBeInTheDocument()
   })
 
   it("returns to normal mode when delete is cancelled", async () => {
-    const onDeleteCancel = vi.fn()
     const user = userEvent.setup()
     render(
       <ConversationListItem
         conversation={makeConversation({ title: "Doomed" })}
         activeConversationId={null}
-        onDeleteCancel={onDeleteCancel}
       />,
       { wrapper: makeWrapper() },
     )
     await user.click(screen.getByRole("button", { name: /open conversation actions/i }))
     await user.click(screen.getByRole("menuitem", { name: /delete/i }))
     await user.click(screen.getByRole("button", { name: /cancel/i }))
-    expect(onDeleteCancel).toHaveBeenCalled()
     expect(screen.getByRole("link", { name: /doomed/i })).toBeInTheDocument()
   })
 
-  it("renders the rename error inline when provided", async () => {
-    const user = userEvent.setup()
+  it("shows in the row that renaming failed", () => {
     render(
       <ConversationListItem
         conversation={makeConversation({ title: "x" })}
         activeConversationId={null}
-        renameError="Couldn't rename the conversation."
+        renameError="The server is busy."
       />,
       { wrapper: makeWrapper() },
     )
-    await user.click(screen.getByRole("button", { name: /open conversation actions/i }))
-    await user.click(screen.getByRole("menuitem", { name: /rename/i }))
-    expect(screen.getByText(/couldn't rename the conversation/i)).toBeInTheDocument()
+    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't rename. The server is busy.")
   })
 })

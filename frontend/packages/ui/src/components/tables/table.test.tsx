@@ -1,13 +1,3 @@
-/**
- * Table — unit tests.
- *
- * F1 Part 3 (Task 26).
- *
- * **Scope.** Render the compound API (Table, TableHeader,
- * TableBody, TableRow, TableCell, TableHead, TableToolbar)
- * and verify the state / alignment / selection axes.
- */
-
 import { render, screen } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
 
@@ -64,7 +54,7 @@ describe("Table", () => {
     )
     const head = screen.getByText("Name")
     expect(head.tagName).toBe("TH")
-    expect(head.className).toMatch(/uppercase/)
+    expect(head.className).toMatch(/text-muted-foreground/)
   })
 
   it("TableRow applies the selected data-state + background", () => {

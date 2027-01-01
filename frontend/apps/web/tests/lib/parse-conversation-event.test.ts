@@ -1,21 +1,3 @@
-/**
- * parseConversationEvent — F4 Part 2 (Task 18).
- *
- * Mirrors the existing F3 Part 4 parser test
- * (`tests/lib/parse-event.test.ts`). The
- * parser is pure: same input → same output,
- * no globals. We test:
- *
- *   - Each of the 5 event types parses to
- *     the correct shape.
- *   - Field-level validation rejects
- *     incomplete payloads.
- *   - Malformed JSON returns `null`.
- *   - Unknown event types return `null`
- *     (forward-compat: future server events
- *     don't crash old clients).
- */
-
 import { describe, expect, it } from "vitest"
 
 import { parseConversationEvent } from "@/lib/websocket/parseConversationEvent"

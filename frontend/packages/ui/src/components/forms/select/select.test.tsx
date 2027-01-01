@@ -1,17 +1,3 @@
-/**
- * Select tests — minimum spec from F1 Part 2.
- *
- * Covers: trigger renders with placeholder, disabled state,
- * ref forwarding, and the typed `value` plumbing on the
- * underlying Radix root.
- *
- * **Note.** The "click to open + keyboard navigation + option
- * click" path needs pointer events and is verified by the
- * Playwright e2e suite (F1 Part 3+), not the unit tests.
- * happy-dom doesn't implement `hasPointerCapture`, which
- * Radix uses for its trigger.
- */
-
 import "@testing-library/jest-dom/vitest"
 import { render, screen } from "@testing-library/react"
 import { createRef } from "react"

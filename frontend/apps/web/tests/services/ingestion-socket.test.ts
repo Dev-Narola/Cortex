@@ -1,15 +1,4 @@
-/**
- * IngestionSocket — F3 Part 4 (Task 33).
- *
- * The service specializes the generic
- * WebSocketClient: it builds the URL from
- * NEXT_PUBLIC_WS_URL + the access token, parses
- * the frames, applies stale-event filtering, and
- * notifies subscribers.
- *
- * The test stubs the global `WebSocket` so we can
- * drive synthetic events without a network.
- */
+/** IngestionSocket with a fake `WebSocket`: the tests send the browser's events themselves. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -21,13 +10,11 @@ class FakeSocket {
     FakeSocket.instances = []
   }
   url: string
-  protocols?: string | string[]
   sent: string[] = []
   closed = false
   private listeners = new Map<string, Array<(e: unknown) => void>>()
-  constructor(url: string, protocols?: string | string[]) {
+  constructor(url: string) {
     this.url = url
-    this.protocols = protocols
     FakeSocket.instances.push(this)
   }
   addEventListener(name: string, cb: (e: unknown) => void): void {
@@ -51,8 +38,8 @@ beforeEach(() => {
   FakeSocket.reset()
   vi.stubGlobal(
     "WebSocket",
-    vi.fn((url: string, protocols?: string | string[]) => {
-      return new FakeSocket(url, protocols)
+    vi.fn((url: string) => {
+      return new FakeSocket(url)
     }) as unknown as typeof WebSocket,
   )
 })
@@ -65,16 +52,12 @@ afterEach(() => {
 describe("buildIngestionSocketUrl", () => {
   it("uses NEXT_PUBLIC_WS_URL + /ws/ingestion + ?token=...", () => {
     const url = buildIngestionSocketUrl("abc.def.ghi")
-    // The exact host depends on the env, but the
-    // path + query are guaranteed.
     expect(url).toContain("/ws/ingestion")
     expect(url).toContain("token=abc.def.ghi")
   })
 
   it("URL-encodes special characters in the token", () => {
     const url = buildIngestionSocketUrl("a b/c?d=1")
-    // The browser's URLSearchParams handles the
-    // encoding; the result is a parseable URL.
     const parsed = new URL(url)
     expect(parsed.searchParams.get("token")).toBe("a b/c?d=1")
   })
@@ -101,7 +84,7 @@ describe("IngestionSocket", () => {
     socket.disconnect()
   })
 
-  it("ignores a stale event (already at the new status or later)", () => {
+  it("passes on an earlier status, because a retried document starts again", () => {
     const socket = new IngestionSocket({ accessToken: "tok" })
     const received: string[] = []
     socket.subscribe((event) => {
@@ -110,18 +93,12 @@ describe("IngestionSocket", () => {
     socket.connect()
     const sock = FakeSocket.instances[0]!
     sock.dispatch("open", {})
-    // Advance: parsing → chunking.
-    sock.dispatch("message", {
-      data: JSON.stringify({ type: "ingestion.status", document_id: "d", status: "parsing" }),
-    })
-    sock.dispatch("message", {
-      data: JSON.stringify({ type: "ingestion.status", document_id: "d", status: "chunking" }),
-    })
-    // Stale: parsing arrives after chunking → dropped.
-    sock.dispatch("message", {
-      data: JSON.stringify({ type: "ingestion.status", document_id: "d", status: "parsing" }),
-    })
-    expect(received).toEqual(["parsing", "chunking"])
+    for (const status of ["failed", "parsing"]) {
+      sock.dispatch("message", {
+        data: JSON.stringify({ type: "ingestion.status", document_id: "d", status }),
+      })
+    }
+    expect(received).toEqual(["failed", "parsing"])
     socket.disconnect()
   })
 
@@ -147,7 +124,7 @@ describe("IngestionSocket", () => {
     socket.disconnect()
   })
 
-  it("tracks multiple documents independently (Task 45)", () => {
+  it("tracks multiple documents independently", () => {
     const socket = new IngestionSocket({ accessToken: "tok" })
     const final: Record<string, string> = {}
     socket.subscribe((event) => {
@@ -171,7 +148,7 @@ describe("IngestionSocket", () => {
     socket.disconnect()
   })
 
-  it("ignores malformed events (Task 48)", () => {
+  it("ignores malformed events", () => {
     const socket = new IngestionSocket({ accessToken: "tok" })
     const spy = vi.fn()
     socket.subscribe(spy)
@@ -188,23 +165,6 @@ describe("IngestionSocket", () => {
       data: JSON.stringify({ type: "ingestion.status", status: "indexed" }),
     })
     expect(spy).not.toHaveBeenCalled()
-    socket.disconnect()
-  })
-
-  it("getStatus() reflects the latest event", () => {
-    const socket = new IngestionSocket({ accessToken: "tok" })
-    socket.connect()
-    const sock = FakeSocket.instances[0]!
-    sock.dispatch("open", {})
-    expect(socket.getStatus("d-1")).toBeNull()
-    sock.dispatch("message", {
-      data: JSON.stringify({
-        type: "ingestion.status",
-        document_id: "d-1",
-        status: "embedding",
-      }),
-    })
-    expect(socket.getStatus("d-1")).toBe("embedding")
     socket.disconnect()
   })
 
@@ -240,13 +200,7 @@ describe("IngestionSocket", () => {
     sock.dispatch("open", {})
     expect(states).toEqual(["connecting", "open"])
     socket.disconnect()
-    // disconnect() sets state to "closing" and
-    // then the underlying socket close fires a
-    // close event → the service (via the
-    // WebSocketClient) transitions to "closed".
-    // Since disconnect() is user-initiated, the
-    // reconnect loop is cancelled and the final
-    // state is "closed".
+    // The fake socket closes at once, so both states follow each other.
     expect(states).toEqual(["connecting", "open", "closing", "closed"])
   })
 })

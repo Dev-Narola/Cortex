@@ -1,32 +1,12 @@
-/**
- * useInvalidateOnStreamComplete — F4 Part 2 (Task 25).
- *
- * When the stream transitions to
- * `completed`, the conversation query
- * should be invalidated so the next
- * render fetches the
- * server-authoritative row (which now
- * includes the persisted user +
- * assistant messages).
- */
+/** useInvalidateOnStreamEnd: the saved answer is loaded when a turn ends. */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, renderHook, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { useConversationStreamStore } from "@/hooks/chat/conversationStreamStore"
-import { useInvalidateOnStreamComplete } from "@/hooks/chat/useSendMessage"
-import { getApiClient } from "@/lib/auth/api-client"
+import { useInvalidateOnStreamEnd } from "@/hooks/chat/useSendMessage"
 import type { Conversation } from "@/types/conversation"
-import { ApiError } from "@cortex/api-client"
-
-vi.mock("@/lib/auth/api-client", async () => {
-  const actual =
-    await vi.importActual<typeof import("@/lib/auth/api-client")>("@/lib/auth/api-client")
-  return { ...actual, getApiClient: vi.fn(), resetApiClient: vi.fn() }
-})
-
-const getApiClientMock = vi.mocked(getApiClient)
 
 function makeConversation(): Conversation {
   return {
@@ -55,31 +35,21 @@ function makeWrapper(qc: QueryClient) {
   )
 }
 
-describe("useInvalidateOnStreamComplete", () => {
+describe("useInvalidateOnStreamEnd", () => {
   it("invalidates the conversation query when the stream completes", async () => {
     const qc = new QueryClient()
-    // Seed the conversation cache.
     qc.setQueryData<Conversation>(["conversations", "c-1"], makeConversation())
-    // Mark the stream as `streaming` first.
-    useConversationStreamStore.getState().beginTurn({
-      conversationId: "c-1",
-      userMessageId: "um-1",
-      content: "hi",
-    })
+    useConversationStreamStore.getState().beginTurn("c-1", "hi")
     useConversationStreamStore.getState().applyEvent("c-1", {
       type: "message_start",
       messageId: "a-1",
     })
     const invalidateSpy = vi.spyOn(qc, "invalidateQueries")
 
-    renderHook(() => useInvalidateOnStreamComplete("c-1"), {
+    renderHook(() => useInvalidateOnStreamEnd("c-1"), {
       wrapper: makeWrapper(qc),
     })
 
-    // Now transition the stream to
-    // `completed`. The hook should fire
-    // `invalidateQueries` on the next
-    // tick.
     act(() => {
       useConversationStreamStore.getState().applyEvent("c-1", {
         type: "message_complete",
@@ -96,31 +66,31 @@ describe("useInvalidateOnStreamComplete", () => {
   it("does NOT invalidate while the stream is in flight", () => {
     const qc = new QueryClient()
     qc.setQueryData<Conversation>(["conversations", "c-1"], makeConversation())
-    useConversationStreamStore.getState().beginTurn({
-      conversationId: "c-1",
-      userMessageId: "um-1",
-      content: "hi",
-    })
+    useConversationStreamStore.getState().beginTurn("c-1", "hi")
     const invalidateSpy = vi.spyOn(qc, "invalidateQueries")
-    renderHook(() => useInvalidateOnStreamComplete("c-1"), {
+    renderHook(() => useInvalidateOnStreamEnd("c-1"), {
       wrapper: makeWrapper(qc),
     })
-    // The stream is in `sending` state;
-    // the hook is a no-op.
     expect(invalidateSpy).not.toHaveBeenCalled()
   })
 
-  it("ApiError-shape: the existing api-client 401 path still works", () => {
-    // Belt-and-braces: ensure the
-    // api-client mock setup is honored so
-    // subsequent tests can mock REST
-    // calls without import cycles.
-    expect(getApiClientMock).toBeDefined()
-    // Make ApiError concrete: the
-    // mutation's onError uses the error
-    // shape; this just confirms the
-    // type contract.
-    const err = new ApiError(401, { message: "nope" })
-    expect(err.status).toBe(401)
+  it.each(["error", "interrupted"] as const)("also invalidates after %s", async (end) => {
+    const qc = new QueryClient()
+    const invalidateSpy = vi.spyOn(qc, "invalidateQueries")
+    const store = useConversationStreamStore.getState()
+    store.beginTurn("c-1", "hi")
+    renderHook(() => useInvalidateOnStreamEnd("c-1"), { wrapper: makeWrapper(qc) })
+    // Before message_start the server has not saved the question: a refetch would drop it.
+    act(() => store.markInterrupted("c-1"))
+    expect(invalidateSpy).not.toHaveBeenCalled()
+    store.beginTurn("c-1", "hi")
+    act(() => {
+      store.applyEvent("c-1", { type: "message_start", messageId: "a-1" })
+      if (end === "error") store.applyEvent("c-1", { type: "error", code: "GENERATION_FAILED" })
+      else store.markInterrupted("c-1")
+    })
+    await waitFor(() =>
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["conversations", "c-1"] }),
+    )
   })
 })

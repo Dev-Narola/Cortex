@@ -1,6 +1,4 @@
-/**
- * Unit tests for `useSessionRestore` hook.
- */
+/** useSessionRestore: what happens to a saved session after a reload. */
 
 import { renderHook, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -8,80 +6,66 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useSessionRestore } from "@/hooks/auth/useSessionRestore"
 import { useAuthStore } from "@/lib/auth/store"
 
-vi.mock("@/services/auth/refresh", () => ({
-  refresh: vi.fn(),
-}))
+const fetchMock = vi.fn()
 
-import { refresh } from "@/services/auth/refresh"
+function seed(expiresAt: number) {
+  useAuthStore.setState({ hydrated: true, accessToken: "old", refreshToken: "rt-1", expiresAt })
+}
 
 describe("useSessionRestore", () => {
   beforeEach(() => {
-    vi.resetAllMocks()
+    fetchMock.mockReset()
+    vi.stubGlobal("fetch", fetchMock)
     useAuthStore.getState().clear()
   })
 
   afterEach(() => {
+    vi.unstubAllGlobals()
     useAuthStore.getState().clear()
   })
 
-  it("marks session restored immediately if access token is valid and unexpired", async () => {
-    useAuthStore.setState({
-      hydrated: true,
-      accessToken: "valid-token",
-      expiresAt: Date.now() + 100_000,
-    })
-
-    const { result } = renderHook(() => useSessionRestore())
-
-    await waitFor(() => {
-      expect(result.current.restored).toBe(true)
-    })
-
-    expect(result.current.isRestoring).toBe(false)
-    expect(refresh).not.toHaveBeenCalled()
+  it("does not call the server while the access token is valid", async () => {
+    seed(Date.now() + 100_000)
+    renderHook(() => useSessionRestore())
+    await waitFor(() => expect(useAuthStore.getState().restored).toBe(true))
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it("attempts silent refresh when token is expired", async () => {
-    vi.mocked(refresh).mockResolvedValueOnce({
-      access_token: "new-jwt",
-      token_type: "bearer",
-      expires_in: 3600,
+  it("refreshes an expired token, and takes the role the user has now", async () => {
+    seed(Date.now() - 1000)
+    fetchMock.mockResolvedValueOnce(
+      Response.json({
+        access_token: "new",
+        refresh_token: "rt-2",
+        expires_in: 3600,
+        user: { id: "u-1", email: "ada@cortex.dev", role: "viewer", tenant_id: "t-1" },
+        tenant: { id: "t-1", slug: "acme", name: "Acme" },
+      }),
+    )
+    renderHook(() => useSessionRestore())
+    await waitFor(() => expect(useAuthStore.getState().restored).toBe(true))
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(JSON.parse(init.body as string)).toEqual({ refresh_token: "rt-1" })
+    expect(useAuthStore.getState()).toMatchObject({
+      accessToken: "new",
+      refreshToken: "rt-2",
+      user: { role: "viewer" },
     })
-
-    useAuthStore.setState({
-      hydrated: true,
-      accessToken: "old-expired-token",
-      expiresAt: Date.now() - 1000,
-    })
-
-    const { result } = renderHook(() => useSessionRestore())
-
-    await waitFor(() => {
-      expect(refresh).toHaveBeenCalledTimes(1)
-    })
-
-    await waitFor(() => {
-      expect(result.current.restored).toBe(true)
-    })
-
-    expect(useAuthStore.getState().accessToken).toBe("new-jwt")
   })
 
-  it("clears auth store on refresh failure", async () => {
-    vi.mocked(refresh).mockRejectedValueOnce(new Error("Unauthorized"))
-
-    useAuthStore.setState({
-      hydrated: true,
-      accessToken: "invalid-token",
-      expiresAt: Date.now() - 1000,
-    })
-
-    const { result } = renderHook(() => useSessionRestore())
-
-    await waitFor(() => {
-      expect(result.current.restored).toBe(true)
-    })
-
+  it("signs out when the server rejects the refresh token", async () => {
+    seed(Date.now() - 1000)
+    fetchMock.mockResolvedValue(new Response("{}", { status: 401 }))
+    renderHook(() => useSessionRestore())
+    await waitFor(() => expect(useAuthStore.getState().restored).toBe(true))
     expect(useAuthStore.getState().accessToken).toBeNull()
+  })
+
+  it("keeps the session when the server cannot be reached", async () => {
+    seed(Date.now() - 1000)
+    fetchMock.mockRejectedValue(new TypeError("Failed to fetch"))
+    renderHook(() => useSessionRestore())
+    await waitFor(() => expect(useAuthStore.getState().restored).toBe(true))
+    expect(useAuthStore.getState().refreshToken).toBe("rt-1")
   })
 })

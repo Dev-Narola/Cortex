@@ -1,23 +1,4 @@
-/**
- * Tooltip — accessible hover/focus hint.
- *
- * **F1 scope (Task 11 supporting).** Built on Radix's Tooltip
- * primitive so keyboard focus, dismiss on Escape, and
- * collision-aware positioning all come for free.
- *
- * **Delay.** Default 200ms — long enough to avoid flashing on
- * mouse-move, short enough to feel instant on intent. Pass
- * `delayDuration={0}` for a hint that should appear
- * immediately.
- *
- * **Theme integration.** Surface uses `bg-popover text-popover-foreground`
- * — both tokens, both flip on the dark-theme selector.
- *
- * **Usage.**
- *   <Tooltip content="Copy to clipboard">
- *     <Button iconLeft={<Copy />}>Copy</Button>
- *   </Tooltip>
- */
+/** Tooltip: accessible hover/focus hint. */
 
 "use client"
 
@@ -39,7 +20,7 @@ const TooltipContent = forwardRef<
       ref={ref}
       sideOffset={sideOffset}
       className={cn(
-        "z-50 overflow-hidden rounded-lg bg-foreground px-2.5 py-1.5 text-xs font-medium text-background shadow-md",
+        "z-50 overflow-hidden rounded-md bg-foreground px-2 py-1 text-xs text-background",
         "data-[state=delayed-open]:animate-in data-[state=closed]:animate-out",
         "data-[state=closed]:fade-out-0 data-[state=delayed-open]:fade-in-0",
         "data-[state=closed]:zoom-out-95 data-[state=delayed-open]:zoom-in-95",

@@ -1,27 +1,27 @@
 /**
- * Fonts — `next/font` (self-hosted at build time: no third-party request,
- * no layout shift). Inter for UI text, Manrope for headlines, JetBrains
- * Mono for identifiers, code and API keys. All three are variable fonts, so
- * one file each covers every weight. Variables are font-named; tokens.css maps
- * them to --font-sans/--font-display/--font-mono.
+ * One type family in three voices: sans for Cortex itself, serif for words quoted from a
+ * document, mono for ids, keys and code. Served from our own domain by `next/font`.
  */
 
-import { Inter, JetBrains_Mono, Manrope } from "next/font/google"
+import { IBM_Plex_Mono, IBM_Plex_Sans, IBM_Plex_Serif } from "next/font/google"
 
-export const bodyFont = Inter({
-  subsets: ["latin"],
-  variable: "--font-inter",
+export const sansFont = IBM_Plex_Sans({
+  subsets: ["latin", "latin-ext"],
+  variable: "--font-plex-sans",
   display: "swap",
 })
 
-export const displayFont = Manrope({
-  subsets: ["latin"],
-  variable: "--font-manrope",
+export const serifFont = IBM_Plex_Serif({
+  subsets: ["latin", "latin-ext"],
+  weight: "400",
+  style: ["normal", "italic"],
+  variable: "--font-plex-serif",
   display: "swap",
 })
 
-export const monoFont = JetBrains_Mono({
-  subsets: ["latin"],
-  variable: "--font-jetbrains-mono",
+export const monoFont = IBM_Plex_Mono({
+  subsets: ["latin", "latin-ext"],
+  weight: ["400", "500"],
+  variable: "--font-plex-mono",
   display: "swap",
 })

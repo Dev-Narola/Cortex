@@ -1,204 +1,76 @@
-/**
- * UsageHistory — the recent-events table.
- *
- * **F7 Part 4 (Task 13).** One row per
- * usage event returned by
- * `GET /tenants/me/usage/events`. The
- * backend returns the array newest-first
- * (per the route's docstring); the UI
- * preserves that order.
- *
- * **No client-side pagination.** The
- * per-tenant endpoint returns a flat
- * array with a `limit` filter (default
- * 50). The spec is explicit: "Do not
- * implement fake client-side pagination
- * over an incomplete dataset." When the
- * spec or future product work requires
- * pagination, the admin route
- * (`/usage/events`, owner/admin only) is
- * the path — we use the keyset cursor
- * pattern there.
- *
- * **Display rules (per the F7 Part 4 spec).**
- *   - DO display: `event_type`, `units`,
- *     `cost_usd`, `created_at`.
- *   - DO NOT display: `tenant_id` (the user
- *     is already in their tenant context).
- *   - `provider` + `model` are nice-to-have
- *     (e.g. "openai / gpt-4"); the UI
- *     surfaces them in a small subtitle
- *     when present.
- *
- * **Empty state.** When the tenant has
- * events for the period breakdown but no
- * recent events (e.g. a long-stale tenant
- * with old data), we show the standard
- * "No recent events" copy — not an error.
- */
+/** The newest calls to a model, one by one. Only owners and admins may read them. */
+
 "use client"
 
-import {
-  Card,
-  CardContent,
-  ErrorState,
-  Skeleton,
-  Table,
-  TableBody,
-  TableCell,
-  TableHeader,
-  TableRow,
-} from "@cortex/ui"
+import { Section, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@cortex/ui"
 
-import { useTenantUsageEvents } from "@/hooks/usage"
-import { formatUsd } from "@/lib/utils/format"
+import { useUsageEvents } from "@/hooks/usage"
+import { formatCost, formatDateTime, formatInt } from "@/lib/utils/format"
+import { usageTypeLabel } from "@/services/usage"
 
-import { type UsageEvent, eventTypeLabel } from "@/services/usage"
+import { LoadError, RowsSkeleton } from "../load-states"
 
-function formatDate(iso: string): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return "—"
-  return d.toLocaleString("en-US", {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  })
-}
-
-function formatUnits(value: number, unitType: string): string {
-  if (!Number.isFinite(value)) return "—"
-  // The unit_type is a backend enum string;
-  // we display it as a suffix when it's
-  // meaningful (tokens / candidates /
-  // units). The breakdown component
-  // handles the per-event-type specific
-  // labels.
-  const formatted = value.toLocaleString("en-US", {
-    maximumFractionDigits: 4,
-  })
-  if (unitType === "tokens" || unitType === "candidates" || unitType === "units") {
-    return `${formatted} ${unitType}`
-  }
-  return formatted
-}
-
-export function UsageHistorySection() {
-  const { data, isLoading, isError, error, refetch } = useTenantUsageEvents({
-    limit: 50,
-  })
-
-  if (isLoading) return <UsageHistorySkeleton />
-
-  if (isError) {
-    return (
-      <ErrorState
-        title="Unable to load usage history."
-        description="We couldn't reach the usage service. Check your connection and try again."
-        retryLabel="Retry"
-        onRetry={() => {
-          void refetch()
-        }}
-        code={
-          error && "status" in error
-            ? String((error as { status?: number }).status ?? "")
-            : undefined
-        }
-      />
-    )
-  }
-
-  const events = data ?? []
-
-  if (events.length === 0) {
-    return (
-      <Card data-testid="usage-history-empty">
-        <CardContent className="space-y-2 p-0 sm:p-1 text-center">
-          <p className="text-sm font-medium text-foreground">No recent events</p>
-          <p className="text-sm text-muted-foreground">
-            Once Cortex records a billable event, it will appear here within seconds.
-          </p>
-        </CardContent>
-      </Card>
-    )
-  }
+export function UsageHistory() {
+  const { data, isLoading, isLoadingError, error, refetch } = useUsageEvents()
 
   return (
-    <Card data-testid="usage-history">
-      <CardContent className="space-y-3 p-0 sm:p-1">
-        <h3 className="font-display text-sm font-semibold tracking-tight">Usage history</h3>
-        <p className="text-xs text-faint">
-          Newest first. Showing the most recent {events.length} events for the current period.
+    <Section
+      title="History"
+      description={data?.length ? `The newest ${data.length} calls.` : undefined}
+    >
+      {isLoadingError ? (
+        <LoadError what="the history" error={error} onRetry={refetch} className="border-0 py-0" />
+      ) : isLoading || !data ? (
+        <RowsSkeleton what="usage history" rows={6} data-testid="usage-history-skeleton" />
+      ) : data.length === 0 ? (
+        <p data-testid="usage-history-empty" className="text-sm text-muted-foreground">
+          No calls yet. Each call to a model gets its own row here.
         </p>
-        <Table data-testid="usage-history-table">
-          <TableHeader>
+      ) : (
+        <Table data-testid="usage-history">
+          <TableHeader className="border-t-0">
             <TableRow>
-              <TableCell tag="th">Date</TableCell>
-              <TableCell tag="th">Type</TableCell>
-              <TableCell tag="th">Units</TableCell>
-              <TableCell tag="th" align="right">
+              <TableHead className="hidden pl-0 sm:table-cell">Time</TableHead>
+              <TableHead className="pl-0 sm:pl-4">Type</TableHead>
+              <TableHead align="right">Amount</TableHead>
+              <TableHead align="right" className="pr-0">
                 Cost
-              </TableCell>
+              </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {events.map((event) => (
-              <UsageEventRow key={event.id} event={event} />
+            {data.map((event) => (
+              <TableRow key={event.id} data-testid={`usage-history-row-${event.id}`}>
+                <TableCell className="tabular hidden whitespace-nowrap pl-0 text-muted-foreground sm:table-cell">
+                  {formatDateTime(event.created_at)}
+                </TableCell>
+                <TableCell className="pl-0 sm:pl-4">
+                  <p>{usageTypeLabel(event.event_type)}</p>
+                  <p className="font-mono text-xs text-muted-foreground">
+                    {[event.provider, event.model].filter(Boolean).join(" · ")}
+                  </p>
+                  <p className="text-xs text-muted-foreground sm:hidden">
+                    {formatDateTime(event.created_at)}
+                  </p>
+                </TableCell>
+                <TableCell
+                  align="right"
+                  className="tabular whitespace-nowrap text-muted-foreground"
+                >
+                  {formatInt(event.units)} {event.unit_type}
+                </TableCell>
+                <TableCell
+                  align="right"
+                  className="tabular pr-0"
+                  data-testid={`usage-history-cost-${event.id}`}
+                >
+                  {formatCost(event.cost_usd)}
+                </TableCell>
+              </TableRow>
             ))}
           </TableBody>
         </Table>
-      </CardContent>
-    </Card>
-  )
-}
-
-function UsageEventRow({ event }: { event: UsageEvent }) {
-  // The provider / model metadata is a
-  // nice-to-have. We render it as a
-  // subtitle under the event-type label
-  // when present, so the user can spot a
-  // billing spike from a specific
-  // provider/model at a glance.
-  const providerModel = [event.provider, event.model].filter(Boolean).join(" · ")
-
-  return (
-    <TableRow data-testid={`usage-history-row-${event.id}`}>
-      <TableCell className="text-xs text-muted-foreground">
-        {formatDate(event.created_at)}
-      </TableCell>
-      <TableCell>
-        <div className="flex flex-col">
-          <span className="text-sm font-medium text-foreground">
-            {eventTypeLabel(event.event_type)}
-          </span>
-          {providerModel ? (
-            <span className="text-[10px] uppercase tracking-wider text-faint">{providerModel}</span>
-          ) : null}
-        </div>
-      </TableCell>
-      <TableCell className="font-mono text-xs text-muted-foreground">
-        {formatUnits(event.units, event.unit_type)}
-      </TableCell>
-      <TableCell
-        align="right"
-        className="font-mono text-xs text-foreground"
-        data-testid={`usage-history-cost-${event.id}`}
-      >
-        {formatUsd(event.cost_usd)}
-      </TableCell>
-    </TableRow>
-  )
-}
-
-function UsageHistorySkeleton() {
-  return (
-    <output
-      data-testid="usage-history-skeleton"
-      aria-label="Loading usage history"
-      className="block"
-    >
-      <Skeleton className="h-48 w-full" />
-    </output>
+      )}
+    </Section>
   )
 }

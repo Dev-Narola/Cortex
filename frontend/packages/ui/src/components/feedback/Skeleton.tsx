@@ -1,23 +1,4 @@
-/**
- * Skeleton — placeholder shape for server-data loading.
- *
- * **F1 scope (Task 11 supporting).** Used everywhere a screen
- * fetches data that hasn't arrived yet. The variants cover
- * the common shapes (text line, circle avatar, rounded card)
- * so the call site is one prop away from a realistic
- * placeholder.
- *
- * **No `SkeletonText` line-count prop.** Counters (paragraphs,
- * list items) are easy enough to compose at the call site with
- * `<Skeleton variant="text" />` × N in a flex column.
- *
- * **Animation.** A subtle pulse via `animate-pulse`. The
- * `prefers-reduced-motion` query in `globals.css` (F0) suppresses
- * the animation for users who opt out.
- *
- * **Theme integration.** Uses `bg-muted` so the placeholder
- * sits on the same surface as the eventual content.
- */
+/** Skeleton: placeholder shape for server-data loading. */
 
 import { type HTMLAttributes, forwardRef } from "react"
 
@@ -44,7 +25,7 @@ const Skeleton = forwardRef<HTMLDivElement, SkeletonProps>(
     <div
       ref={ref}
       aria-hidden="true"
-      className={cn("animate-pulse bg-muted", SKELETON_VARIANTS[variant], size, className)}
+      className={cn("animate-pulse bg-secondary", SKELETON_VARIANTS[variant], size, className)}
       style={style}
       {...props}
     />

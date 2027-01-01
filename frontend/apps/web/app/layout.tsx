@@ -1,40 +1,17 @@
-/**
- * Root layout — the outermost shell of the app.
- *
- * **F0 scope (Task 14 + 44).** Per spec, this file does:
- *   1. Imports fonts (from `app/fonts.ts`).
- *   2. Imports globals (`@cortex/ui/globals.css` + `./globals.css`).
- *   3. Renders the HTML skeleton.
- *   4. Mounts the `<Providers>` tree.
- *   5. Sets metadata (Task 44: title template, description, OG,
- *      Twitter, manifest, robots).
- *   6. Sets viewport (theme-color + color-scheme).
- *   7. Sets the favicon + manifest.
- *   8. Renders a skip-to-content link for keyboard users
- *      (Task 43: accessibility foundation).
- *
- * **Never put business logic here.** No auth, no router state,
- * no feature-specific markup. The route-group layouts
- * (`(marketing)`, `(auth)`, `(app)`) own their own theme and shell.
- *
- * **Per-page metadata.** A page can override any of these by
- * exporting its own `metadata` constant. The `title.template`
- * makes the per-page title read "Page name · Cortex" without
- * the page having to repeat the suffix.
- */
-
 import type { Metadata, Viewport } from "next"
+
+import { publicEnv } from "@cortex/config"
 
 import "@cortex/ui/globals.css"
 import "./globals.css"
 
 import { Providers } from "@/components/providers"
-import { bodyFont, displayFont, monoFont } from "./fonts"
+import { monoFont, sansFont, serifFont } from "./fonts"
 
 const APP_NAME = "Cortex"
 const APP_DESCRIPTION =
-  "Multi-tenant AI Knowledge & Agent Platform. Hybrid search, knowledge graph, agents, and MCP — production-grade."
-const APP_URL = process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000"
+  "Ask questions about your own documents and see the passage behind every answer."
+const APP_URL = publicEnv.NEXT_PUBLIC_APP_URL
 
 export const metadata: Metadata = {
   title: {
@@ -84,8 +61,8 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f3f3f0" },
-    { media: "(prefers-color-scheme: dark)", color: "#171715" },
+    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
+    { media: "(prefers-color-scheme: dark)", color: "#0f1217" },
   ],
   colorScheme: "light dark",
   width: "device-width",
@@ -100,11 +77,10 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${displayFont.variable} ${bodyFont.variable} ${monoFont.variable}`}
+      className={`${sansFont.variable} ${serifFont.variable} ${monoFont.variable}`}
       suppressHydrationWarning
     >
       <body>
-        {/* Skip-to-content for keyboard users (Task 43). */}
         <a
           href="#main"
           className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-background focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-foreground focus:shadow-lg focus:ring-2 focus:ring-ring"

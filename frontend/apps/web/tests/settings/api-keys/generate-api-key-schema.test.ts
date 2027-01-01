@@ -1,19 +1,10 @@
-/**
- * generate-api-key-schema — F7 Part 2.
- *
- * Pins the Zod contract:
- *   - name is required (1-255 chars)
- *   - whitespace is trimmed
- *   - the same form used by every other Settings
- *     form (matches the F7 Part 1
- *     invite-member-schema pattern)
- */
+/** The name of a new API key: 1 to 255 characters, trimmed. */
 
 import { describe, expect, it } from "vitest"
 
 import { generateApiKeySchema } from "@/components/settings/api-keys/generate-api-key-schema"
 
-describe("generateApiKeySchema (F7 Part 2 Task 12)", () => {
+describe("generateApiKeySchema", () => {
   it("accepts a valid name", () => {
     const result = generateApiKeySchema.safeParse({ name: "CI Pipeline" })
     expect(result.success).toBe(true)

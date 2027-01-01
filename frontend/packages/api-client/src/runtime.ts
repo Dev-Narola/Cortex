@@ -1,27 +1,10 @@
-/**
- * Runtime — the hand-written fetch wrapper that powers the
- * generated client.
- *
- * The generated `types.ts` provides the TypeScript schema; this
- * file provides the behaviour: auth headers, error mapping,
- * retry on 401, and the optional base-URL override.
- *
- * The shape of the returned object is compatible with
- * `openapi-fetch`, so the generated client can be used directly
- * if a future contributor prefers.
- */
+/** Fetch wrapper: bearer token, one refresh and retry on 401, and readable errors. */
 
 import { publicEnv } from "@cortex/config"
 
 export type AccessTokenProvider = () => string | null | Promise<string | null>
 export type RefreshHandler = () => Promise<boolean>
-/**
- * Optional callback invoked when the server returns
- * 429. The handler receives the parsed `Retry-After`
- * header in milliseconds (when present) so the host
- * app can surface a rate-limit banner. F4 Part 4
- * (Task 97) wires this to the global rate-limit store.
- */
+/** Called on a 429, with the `Retry-After` header in milliseconds when it is there. */
 export type RateLimitedHandler = (input: {
   retryAfterMs: number | null
   message: string | null
@@ -34,12 +17,27 @@ export interface ApiClientConfig {
   onRateLimited?: RateLimitedHandler
 }
 
+export interface RequestOptions {
+  /** `undefined` and `null` values are left out. */
+  query?: Record<string, unknown>
+  signal?: AbortSignal
+}
+
+/** The server's own words: `{message}`, `{detail: "…"}` or `{detail: {message}}`. */
+export function messageFromBody(body: unknown): string | null {
+  if (!body || typeof body !== "object") return null
+  const { message, detail } = body as { message?: unknown; detail?: unknown }
+  if (typeof message === "string" && message) return message
+  if (typeof detail === "string" && detail) return detail
+  return Array.isArray(detail) ? null : messageFromBody(detail)
+}
+
 export class ApiError extends Error {
   public readonly status: number
   public readonly body: unknown
 
-  constructor(status: number, body: unknown, message?: string) {
-    super(message ?? `API error ${status}`)
+  constructor(status: number, body: unknown) {
+    super(messageFromBody(body) ?? `API error ${status}`)
     this.name = "ApiError"
     this.status = status
     this.body = body
@@ -62,145 +60,62 @@ export class ApiClient {
   async request<T = unknown>(
     method: string,
     path: string,
-    init?: {
-      body?: unknown
-      query?: Record<string, unknown>
-      headers?: Record<string, string>
-      signal?: AbortSignal
-    },
+    { body, query, signal }: RequestOptions & { body?: unknown } = {},
   ): Promise<T> {
     const url = new URL(path, this.baseUrl)
-    if (init?.query) {
-      for (const [k, v] of Object.entries(init.query)) {
-        if (v !== undefined && v !== null) {
-          url.searchParams.set(k, String(v))
-        }
-      }
+    for (const [key, value] of Object.entries(query ?? {})) {
+      if (value !== undefined && value !== null) url.searchParams.set(key, String(value))
     }
 
-    const isFormData = init?.body instanceof FormData
-    const headers: Record<string, string> = isFormData
-      ? { Accept: "application/json", ...(init?.headers ?? {}) }
-      : {
-          "Content-Type": "application/json",
+    const isForm = body instanceof FormData
+    const send = async () => {
+      const token = await this.getAccessToken?.()
+      return fetch(url.toString(), {
+        method,
+        headers: {
           Accept: "application/json",
-          ...(init?.headers ?? {}),
-        }
-
-    const token = await this.getAccessToken?.()
-    if (token) {
-      headers.Authorization = `Bearer ${token}`
+          // The browser sets the type of a form itself, with its boundary.
+          ...(isForm ? {} : { "Content-Type": "application/json" }),
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: isForm ? body : body ? JSON.stringify(body) : undefined,
+        signal,
+        // Bearer auth, no cookies. Browsers refuse "include" when the API allows the origin `*`.
+        credentials: "omit",
+      })
     }
 
-    let res = await fetch(url.toString(), {
-      method,
-      headers,
-      body: init?.body
-        ? isFormData
-          ? (init.body as FormData)
-          : JSON.stringify(init.body)
-        : undefined,
-      signal: init?.signal,
-      // Bearer auth, no cookies: "include" would make browsers reject the API's `*` CORS origin.
-      credentials: "omit",
-    })
-
-    // Silent refresh + retry on 401 — mirrors the auth/refresh
-    // pattern documented in Docs/frontend/real-time.md.
-    if (res.status === 401 && this.onUnauthorized) {
-      const recovered = await this.onUnauthorized()
-      if (recovered) {
-        const retryToken = await this.getAccessToken?.()
-        if (retryToken) headers.Authorization = `Bearer ${retryToken}`
-        res = await fetch(url.toString(), {
-          method,
-          headers,
-          body: init?.body
-            ? isFormData
-              ? (init.body as FormData)
-              : JSON.stringify(init.body)
-            : undefined,
-          signal: init?.signal,
-          credentials: "omit",
-        })
-      }
+    let res = await send()
+    // A 401 from an auth route means wrong credentials, not an expired session.
+    if (res.status === 401 && this.onUnauthorized && !path.startsWith("/api/v1/auth/")) {
+      if (await this.onUnauthorized()) res = await send()
     }
 
     if (!res.ok) {
       const body = await res.json().catch(() => null)
-      // 429: parse the Retry-After header (seconds
-      // per RFC 9110) and notify the host. We
-      // don't throw here for the 429 — the banner
-      // + the per-call handler decide what to do.
       if (res.status === 429 && this.onRateLimited) {
         const retryHeader = res.headers.get("Retry-After")
         const retrySeconds = retryHeader ? Number.parseInt(retryHeader, 10) : Number.NaN
         const retryAfterMs = Number.isFinite(retrySeconds) ? retrySeconds * 1000 : null
-        const bodyMessage =
-          body && typeof body === "object" && "message" in body
-            ? String((body as { message?: unknown }).message ?? "")
-            : null
-        this.onRateLimited({ retryAfterMs, message: bodyMessage })
+        this.onRateLimited({ retryAfterMs, message: messageFromBody(body) })
       }
       throw new ApiError(res.status, body)
     }
 
-    // 204 No Content
     if (res.status === 204) return undefined as T
     return (await res.json()) as T
   }
 
-  get<T = unknown>(
-    path: string,
-    init?: {
-      query?: Record<string, unknown>
-      headers?: Record<string, string>
-      signal?: AbortSignal
-    },
-  ) {
-    return this.request<T>("GET", path, { ...init })
+  get<T = unknown>(path: string, options?: RequestOptions) {
+    return this.request<T>("GET", path, options)
   }
-  post<T = unknown>(
-    path: string,
-    body?: unknown,
-    init?: {
-      query?: Record<string, unknown>
-      headers?: Record<string, string>
-      signal?: AbortSignal
-    },
-  ) {
-    return this.request<T>("POST", path, { body, ...init })
+  post<T = unknown>(path: string, body?: unknown, options?: RequestOptions) {
+    return this.request<T>("POST", path, { body, ...options })
   }
-  patch<T = unknown>(
-    path: string,
-    body?: unknown,
-    init?: {
-      query?: Record<string, unknown>
-      headers?: Record<string, string>
-      signal?: AbortSignal
-    },
-  ) {
-    return this.request<T>("PATCH", path, { body, ...init })
+  patch<T = unknown>(path: string, body?: unknown, options?: RequestOptions) {
+    return this.request<T>("PATCH", path, { body, ...options })
   }
-  put<T = unknown>(
-    path: string,
-    body?: unknown,
-    init?: {
-      query?: Record<string, unknown>
-      headers?: Record<string, string>
-      signal?: AbortSignal
-    },
-  ) {
-    return this.request<T>("PUT", path, { body, ...init })
-  }
-  delete<T = unknown>(
-    path: string,
-    init?: {
-      query?: Record<string, unknown>
-      headers?: Record<string, string>
-      signal?: AbortSignal
-    },
-  ) {
-    return this.request<T>("DELETE", path, init)
+  delete<T = unknown>(path: string, options?: RequestOptions) {
+    return this.request<T>("DELETE", path, options)
   }
 }

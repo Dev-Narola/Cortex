@@ -1,136 +1,77 @@
-/**
- * AuthLayout — the centered card shell for every
- * authentication page.
- *
- * **F2 Part 1 (Task 2).** Single source of truth for the
- * "sign in to Cortex" chrome. Login, register, forgot-
- * password, and reset-password all consume this layout;
- * never duplicate the wrapper in the page.
- *
- * **Composition.** The page passes:
- *   - `title`       — the H1 (e.g. "Sign in", "Create your
- *                     account").
- *   - `description` — supporting line under the title.
- *   - `children`    — the form.
- *   - `footer`      — a row of links (e.g. "Forgot
- *                     password?", "Need an account?").
- *   - `backHref`    — optional link back to the marketing
- *                     site.
- *
- * **Why a max-w-sm card.** The forms are single-column
- * (tenant_slug / email / password, or name / email /
- * password). Anything wider makes the form feel
- * unimportant; narrower feels claustrophobic.
- *
- * **No business logic.** Layout only — the page owns
- * the form + the submit handler.
- */
+/** The frame of the sign-in pages: the form on the left, what Cortex does on the right. */
 
 import Link from "next/link"
 import type { ReactNode } from "react"
 
-import { Card, Icon, Logo, Text } from "@cortex/ui"
+import { Logo, PageHeader, SourceMark } from "@cortex/ui"
 
 export interface AuthLayoutProps {
   title: string
   description?: string
+  /** The way to the other page, below the form. */
+  link?: { before?: string; href: string; label: string }
   children: ReactNode
-  /** Row of secondary links rendered below the form. */
-  footer?: ReactNode
-  /** Optional link back to the marketing site. */
-  backHref?: string
-  /** Optional href for the logo (defaults to the marketing site). */
-  homeHref?: string
 }
 
-const POINTS = [
-  { icon: "Search", text: "Hybrid keyword + semantic search, reranked for relevance" },
-  { icon: "Quote", text: "Answers cite the exact passage they came from" },
-  { icon: "Bot", text: "Agents and MCP tools that work on your own documents" },
-] as const
-
-export function AuthLayout({
-  title,
-  description,
-  children,
-  footer,
-  backHref = "/",
-  homeHref = "/",
-}: AuthLayoutProps) {
+export function AuthLayout({ title, description, link, children }: AuthLayoutProps) {
   return (
-    <div className="flex min-h-screen flex-col bg-background lg:flex-row">
-      {/* Brand panel (desktop): what Cortex is, in three lines. */}
-      <aside className="relative hidden p-4 lg:flex lg:w-[44%] lg:max-w-2xl">
-        <div className="flex w-full flex-col justify-between overflow-hidden rounded-3xl border border-brand-border bg-brand-soft p-10">
-          <Link
-            href={homeHref as never}
-            aria-label="Cortex home"
-            className="self-start rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <Logo size="md" />
-          </Link>
-          <div className="space-y-8">
-            <h2 className="max-w-md font-display text-[2.5rem] font-medium leading-[1.08] tracking-[-0.03em] text-foreground">
-              Your knowledge, answered with sources.
-            </h2>
-            <ul className="space-y-3">
-              {POINTS.map((p) => (
-                <li key={p.text} className="flex items-center gap-3 text-sm text-muted-foreground">
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-card text-brand shadow-xs">
-                    <Icon name={p.icon} className="h-4 w-4" aria-hidden />
-                  </span>
-                  {p.text}
-                </li>
-              ))}
-            </ul>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            © {new Date().getFullYear()} Cortex — Knowledge, connected.
-          </p>
-        </div>
-      </aside>
-
-      <div className="flex min-h-screen flex-1 flex-col">
-        <header className="flex items-center justify-between px-6 py-5 sm:px-10">
-          <Link
-            href={homeHref as never}
-            aria-label="Cortex home"
-            className="rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 lg:invisible"
-          >
-            <Logo size="md" />
-          </Link>
-          {backHref ? (
-            <Link
-              href={backHref as never}
-              className="rounded-full px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-            >
-              ← Back
-            </Link>
+    <div className="grid min-h-dvh flex-1 lg:grid-cols-[34rem_minmax(0,1fr)]">
+      <div className="flex min-w-0 flex-col px-5 py-6 sm:px-10 lg:px-16 lg:py-8">
+        <Link
+          href="/"
+          aria-label="Cortex home"
+          className="self-start rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+        >
+          <Logo />
+        </Link>
+        <main id="main" className="w-full max-w-[26rem] animate-rise-in pt-12 pb-12 sm:pt-[14vh]">
+          <PageHeader title={title} description={description} />
+          <div className="mt-8">{children}</div>
+          {link ? (
+            <p className="mt-8 border-t border-border pt-4 text-sm text-muted-foreground">
+              {link.before}{" "}
+              <Link
+                href={link.href as never}
+                className="rounded-sm font-medium text-brand-ink underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {link.label}
+              </Link>
+            </p>
           ) : null}
-        </header>
-
-        <main className="flex flex-1 items-center justify-center px-5 pb-12 sm:px-6">
-          <div className="w-full max-w-sm animate-rise-in">
-            <div className="mb-6 space-y-2">
-              <h1 className="font-display text-[1.875rem] font-medium leading-tight tracking-[-0.02em] text-foreground">
-                {title}
-              </h1>
-              {description ? (
-                <Text tone="muted" size="sm">
-                  {description}
-                </Text>
-              ) : null}
-            </div>
-            <Card radius="xl" className="p-6 shadow-sm">
-              {children}
-            </Card>
-            {footer ? <div className="mt-5 px-1">{footer}</div> : null}
-          </div>
         </main>
+      </div>
+      <Specimen />
+    </div>
+  )
+}
 
-        <footer className="px-6 py-4 text-center text-xs text-muted-foreground sm:px-10 lg:hidden">
-          © {new Date().getFullYear()} Cortex — Knowledge, connected.
-        </footer>
+/** One answer with its source. The passage is a sentence of Docs/product.md. */
+function Specimen() {
+  return (
+    <div
+      aria-hidden="true"
+      className="hidden items-center border-l border-border bg-background-2 px-12 lg:flex xl:px-20"
+    >
+      <div className="max-w-[30rem]">
+        <p className="text-sm text-muted-foreground">
+          What happens when my documents don&apos;t have the answer?
+        </p>
+        <p className="mt-3 text-xl font-medium leading-snug">
+          Cortex says that it did not find one.{" "}
+          <SourceMark n={1} className="relative -top-0.5 align-middle" />
+        </p>
+        <div className="mt-10 flex gap-3 border-t border-foreground pt-4">
+          <SourceMark n={1} className="mt-px" />
+          <div>
+            <p className="text-xs leading-5 text-muted-foreground">
+              product.md, from the documentation of Cortex
+            </p>
+            <blockquote className="mt-2 font-serif text-base leading-relaxed">
+              So Cortex answers only from your documents, shows the passages it used, and{" "}
+              <span className="marker">says when it did not find an answer</span>.
+            </blockquote>
+          </div>
+        </div>
       </div>
     </div>
   )

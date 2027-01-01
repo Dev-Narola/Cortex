@@ -1,11 +1,4 @@
-/**
- * Theme switcher — Light / Dark / System.
- *
- * next-themes persists the choice in localStorage ("theme") and injects a
- * pre-paint script, so the stored theme applies before first paint (no flash).
- * "System" follows `prefers-color-scheme` live. Changes go through the view
- * transition helper, which is a no-op under reduced motion or without support.
- */
+/** Light, dark or system. The choice is applied before the first paint, so nothing flashes. */
 
 "use client"
 
@@ -23,8 +16,6 @@ import {
   DropdownMenuTrigger,
 } from "@cortex/ui"
 
-import { useViewTransitions } from "@/lib/theme/view-transitions"
-
 const OPTIONS = [
   { value: "light", label: "Light", icon: Sun },
   { value: "dark", label: "Dark", icon: Moon },
@@ -33,9 +24,15 @@ const OPTIONS = [
 
 type ThemeChoice = (typeof OPTIONS)[number]["value"]
 
+/** Cross-fades the page where the browser can, unless the person wants less motion. */
+function fade(change: () => void) {
+  const wantsLess = window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  if (wantsLess || !document.startViewTransition) change()
+  else document.startViewTransition(change)
+}
+
 export function ThemeToggle() {
-  const { theme, resolvedTheme } = useTheme()
-  const { setAnimatedTheme } = useViewTransitions()
+  const { theme, resolvedTheme, setTheme } = useTheme()
   // The stored theme is only known on the client; render a neutral icon until mounted.
   const [mounted, setMounted] = useState(false)
   useEffect(() => setMounted(true), [])
@@ -60,7 +57,7 @@ export function ThemeToggle() {
         </DropdownMenuLabel>
         <DropdownMenuRadioGroup
           value={current ?? ""}
-          onValueChange={(v) => setAnimatedTheme(v as ThemeChoice)}
+          onValueChange={(v) => fade(() => setTheme(v))}
         >
           {OPTIONS.map(({ value, label, icon: ItemIcon }) => (
             <DropdownMenuRadioItem key={value} value={value} className="gap-2">

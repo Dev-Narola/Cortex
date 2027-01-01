@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation"
 
-// The MCP overview lives under Settings; keep the old URL working.
+// The old address of the page.
 export default function McpPage() {
   redirect("/app/settings/mcp")
 }

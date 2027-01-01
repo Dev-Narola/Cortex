@@ -1,14 +1,4 @@
-/**
- * DialogDescription — accessible modal description.
- *
- * **F1 Part 3 (Task 22).** Renders as a `<p>`. Radix wires
- * this to `aria-describedby` on the content root so screen
- * readers announce the description after the title.
- *
- * **Style.** `text-sm text-muted-foreground` — secondary
- * tone so the description reads as supporting text under
- * the title.
- */
+/** DialogDescription: accessible modal description. */
 
 "use client"
 

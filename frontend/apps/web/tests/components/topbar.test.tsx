@@ -12,9 +12,7 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
 }))
 
-import { BreadcrumbProvider } from "@/components/navigation/BreadcrumbProvider"
 import { Topbar, crumbsFor } from "@/components/navigation/Topbar"
-import { ViewTransitions } from "@/lib/theme/view-transitions"
 
 describe("crumbsFor", () => {
   it("labels from the nav and never shows raw ids", () => {
@@ -34,11 +32,7 @@ describe("Topbar", () => {
     pathname = "/app/dashboard"
     render(
       <ThemeProvider attribute="class" defaultTheme="dark">
-        <ViewTransitions>
-          <BreadcrumbProvider>
-            <Topbar onOpenMobileNav={() => {}} />
-          </BreadcrumbProvider>
-        </ViewTransitions>
+        <Topbar onOpenMobileNav={() => {}} />
       </ThemeProvider>,
     )
     expect(screen.getByRole("button", { name: /^theme:/i })).toBeInTheDocument()

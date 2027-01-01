@@ -10,7 +10,7 @@ export default async function AcceptInvitePage({
     <AuthLayout
       title="Join your team on Cortex"
       description="Set a password to accept the invitation."
-      backHref="/"
+      link={{ before: "Already accepted it?", href: "/login", label: "Sign in" }}
     >
       <AcceptInviteForm token={typeof token === "string" ? token : ""} />
     </AuthLayout>

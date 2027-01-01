@@ -1,18 +1,6 @@
-/**
- * Dialog — unit tests.
- *
- * F1 Part 3 (Task 22).
- *
- * **Scope.** Render the compound API; verify the close
- * button + size axis. The Radix focus-trap and Escape
- * dismissal are not tested here — happy-dom doesn't
- * implement `pointercapture` (Radix's pointerdown
- * handler relies on it) so we cover the keyboard path
- * in e2e tests (Playwright).
- */
-
-import { render, screen } from "@testing-library/react"
+import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+import { useState } from "react"
 import { describe, expect, it } from "vitest"
 
 import {
@@ -108,4 +96,28 @@ describe("Dialog", () => {
     if (titleId) expect(document.getElementById(titleId)).toHaveTextContent("My Title")
     if (descId) expect(document.getElementById(descId)).toHaveTextContent("My Description")
   })
+})
+
+it("gives the focus back to what opened it, also without a trigger", async () => {
+  const user = userEvent.setup()
+  function Page() {
+    const [open, setOpen] = useState(false)
+    return (
+      <>
+        <button type="button" onClick={() => setOpen(true)}>
+          Rename
+        </button>
+        <Dialog open={open} onOpenChange={setOpen}>
+          <DialogContent aria-describedby={undefined}>
+            <DialogTitle>New name</DialogTitle>
+          </DialogContent>
+        </Dialog>
+      </>
+    )
+  }
+  render(<Page />)
+  const opener = screen.getByRole("button", { name: "Rename" })
+  await user.click(opener)
+  await user.keyboard("{Escape}")
+  await waitFor(() => expect(opener).toHaveFocus())
 })

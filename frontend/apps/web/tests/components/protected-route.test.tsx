@@ -1,15 +1,4 @@
-/**
- * ProtectedRoute — redirect behaviour (F2 Part 1, Task 10).
- *
- * Renders the component with three states:
- *   - hydrated + authenticated → children render
- *   - hydrated + unauthenticated → redirect to /login
- *   - not yet hydrated → loading shell renders
- *
- * Uses happy-dom + a controllable auth-store state.
- * The router is mocked to a no-op so we can assert the
- * `replace` call without actually navigating.
- */
+/** ProtectedRoute: who sees the page, and where everybody else is sent. */
 
 import { render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -59,7 +48,7 @@ describe("ProtectedRoute", () => {
         role: "owner",
         tenantId: "t",
       },
-      tenant: { id: "t", slug: "acme", workspace: "Acme" },
+      tenant: { id: "t", slug: "acme", name: "Acme" },
       expiresAt: Date.now() + 60_000,
     })
     render(
@@ -77,25 +66,11 @@ describe("ProtectedRoute", () => {
         <div>secret content</div>
       </ProtectedRoute>,
     )
-    // The effect runs after mount; happy-dom flushes
-    // microtasks synchronously enough for us to assert
-    // immediately on the next tick.
     await Promise.resolve()
     expect(replaceMock).toHaveBeenCalledTimes(1)
     const calledWith = replaceMock.mock.calls[0]?.[0] as string
     expect(calledWith).toMatch(/^\/login/)
     expect(calledWith).toContain("next=")
-  })
-
-  it("redirects to the configured loginPath", async () => {
-    render(
-      <ProtectedRoute loginPath="/signin">
-        <div>secret content</div>
-      </ProtectedRoute>,
-    )
-    await Promise.resolve()
-    const calledWith = replaceMock.mock.calls[0]?.[0] as string
-    expect(calledWith).toMatch(/^\/signin/)
   })
 
   it("redirects already-authenticated users away from auth pages", async () => {
@@ -104,7 +79,7 @@ describe("ProtectedRoute", () => {
       accessToken: "jwt-1",
       refreshToken: "rt-1",
       user: { id: "u", email: "a@b.c", role: "owner", tenantId: "t" },
-      tenant: { id: "t", slug: "acme", workspace: "Acme" },
+      tenant: { id: "t", slug: "acme", name: "Acme" },
       expiresAt: Date.now() + 60_000,
     })
     render(

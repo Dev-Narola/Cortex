@@ -1,33 +1,6 @@
-/**
- * ApiKeysPanel — F7 Part 2.
- *
- * Tests the panel's surface contract:
- *   - Loading skeleton while the list query is
- *     in flight.
- *   - Error state with Retry when the list
- *     query fails.
- *   - Empty state when the list is `[]`.
- *   - Key list with the right columns when the
- *     list is non-empty.
- *   - RBAC: Generate button visible for
- *     owner / admin, hidden for member / viewer;
- *     Revoke button visible for owner / admin,
- *     hidden for member / viewer AND for revoked
- *     keys.
- *   - Status badge: Active (success) vs Revoked
- *     (secondary) based on `revoked_at`.
- *   - One-time reveal: when a generate succeeds,
- *     the reveal opens with the raw key, then
- *     closes on Done (raw key gone).
- *   - Revoke: the confirm dialog appears, the
- *     mutation fires, and the row is gone after
- *     success.
- *
- * The api-client is mocked at the seam (Task 42).
- * The auth store is reset between tests so the
- * role gate is predictable.
- */
+/** The API keys page: who may do what, its states, and the way from a new key to a revoked one. */
 
+import { ApiError } from "@cortex/api-client"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
@@ -63,10 +36,9 @@ function makeWrapper() {
 function setRole(role: "owner" | "admin" | "member" | "viewer") {
   useAuthStore.setState({
     user: { id: "u-1", email: "ada@cortex.dev", role, tenantId: "t-1" },
-    tenant: { id: "t-1", slug: "acme" },
+    tenant: { id: "t-1", slug: "acme", name: "Acme" },
     accessToken: "jwt",
     refreshToken: "rt",
-    isOnboarded: true,
     expiresAt: Date.now() + 60_000,
     hydrated: true,
     restored: true,
@@ -82,7 +54,6 @@ beforeEach(() => {
     refreshToken: null,
     user: null,
     tenant: null,
-    isOnboarded: false,
     expiresAt: null,
     hydrated: false,
     restored: false,
@@ -95,7 +66,7 @@ afterEach(() => {
 })
 
 describe("ApiKeysPanel", () => {
-  describe("permission gate (Task 33 — derived from actual backend `require_admin`)", () => {
+  describe("permission gate (derived from actual backend `require_admin`)", () => {
     it("owner → Generate button visible", async () => {
       setRole("owner")
       getMock.mockResolvedValueOnce([])
@@ -114,6 +85,14 @@ describe("ApiKeysPanel", () => {
       })
     })
 
+    it("tells a viewer who may see the keys when the API answers 403", async () => {
+      setRole("viewer")
+      getMock.mockRejectedValueOnce(new ApiError(403, { message: "Insufficient role" }))
+      render(<ApiKeysPanel />, { wrapper: makeWrapper() })
+      expect(await screen.findByText("You can't see the API keys")).toBeInTheDocument()
+      expect(screen.queryByRole("button", { name: /try again/i })).not.toBeInTheDocument()
+    })
+
     it("member → Generate button hidden, but list still renders", async () => {
       setRole("member")
       getMock.mockResolvedValueOnce([])
@@ -123,19 +102,9 @@ describe("ApiKeysPanel", () => {
       })
       expect(screen.queryByTestId("api-keys-generate-button")).not.toBeInTheDocument()
     })
-
-    it("viewer → Generate button hidden, but list still renders", async () => {
-      setRole("viewer")
-      getMock.mockResolvedValueOnce([])
-      render(<ApiKeysPanel />, { wrapper: makeWrapper() })
-      await waitFor(() => {
-        expect(screen.getByTestId("api-keys-panel-empty")).toBeInTheDocument()
-      })
-      expect(screen.queryByTestId("api-keys-generate-button")).not.toBeInTheDocument()
-    })
   })
 
-  describe("data states (Tasks 29-30, 38-41)", () => {
+  describe("data states", () => {
     it("renders a skeleton while the query is in flight", () => {
       setRole("owner")
       getMock.mockReturnValueOnce(new Promise(() => {}))
@@ -143,14 +112,14 @@ describe("ApiKeysPanel", () => {
       expect(screen.getByTestId("api-keys-panel-skeleton")).toBeInTheDocument()
     })
 
-    it("renders the error state with a Retry when the query fails", async () => {
+    it("renders the error state with a button to try again when the query fails", async () => {
       setRole("owner")
       getMock.mockRejectedValueOnce(new Error("Network down"))
       render(<ApiKeysPanel />, { wrapper: makeWrapper() })
       await waitFor(() => {
-        expect(screen.getByText(/Unable to load API keys/i)).toBeInTheDocument()
+        expect(screen.getByText(/couldn't load the api keys/i)).toBeInTheDocument()
       })
-      expect(screen.getByRole("button", { name: /retry/i })).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: /try again/i })).toBeInTheDocument()
     })
 
     it("renders the empty state with the action button when the list is empty", async () => {
@@ -160,17 +129,10 @@ describe("ApiKeysPanel", () => {
       await waitFor(() => {
         expect(screen.getByTestId("api-keys-panel-empty")).toBeInTheDocument()
       })
-      // Owner + empty → the empty state shows
-      // its own "Generate New Key" affordance
-      // (in addition to the top-right header
-      // button). We assert at least one is
-      // present.
-      expect(
-        screen.getAllByRole("button", { name: /generate new key/i }).length,
-      ).toBeGreaterThanOrEqual(1)
+      expect(screen.getAllByRole("button", { name: "Create key" })).toHaveLength(2)
     })
 
-    it("renders the table with rows when the list is non-empty (Task 38)", async () => {
+    it("renders the table with rows when the list is non-empty", async () => {
       setRole("owner")
       getMock.mockResolvedValueOnce([
         {
@@ -198,29 +160,14 @@ describe("ApiKeysPanel", () => {
       })
       expect(screen.getByTestId("api-key-row-k-1")).toBeInTheDocument()
       expect(screen.getByTestId("api-key-row-k-2")).toBeInTheDocument()
-      // Status badges
-      expect(screen.getByTestId("api-key-status-k-1")).toHaveTextContent(/active/i)
-      expect(screen.getByTestId("api-key-status-k-2")).toHaveTextContent(/revoked/i)
-      // The masked key uses JetBrains Mono.
-      const masked = screen.getByTestId("api-key-masked-k-1")
-      expect(masked.tagName).toBe("CODE")
-      expect(masked.className).toContain("font-mono")
-    })
-
-    it("calls GET /api-keys with the expected query (Task 42 — endpoint pinning)", async () => {
-      setRole("owner")
-      getMock.mockResolvedValueOnce([])
-      render(<ApiKeysPanel />, { wrapper: makeWrapper() })
-      await waitFor(() => {
-        expect(getMock).toHaveBeenCalledWith(
-          "/api/v1/api-keys",
-          expect.objectContaining({ query: { include_revoked: false } }),
-        )
-      })
+      expect(screen.getByTestId("api-key-row-k-1")).toHaveTextContent("Read documents")
+      expect(screen.queryByTestId("api-key-status-k-1")).not.toBeInTheDocument()
+      expect(screen.getByTestId("api-key-row-k-2")).toHaveTextContent("Nothing")
+      expect(screen.getByTestId("api-key-status-k-2")).toHaveTextContent("Revoked")
     })
   })
 
-  describe("status / revoke visibility (Tasks 26-27)", () => {
+  describe("status / revoke visibility", () => {
     it("revoked keys do NOT show a Revoke action", async () => {
       setRole("owner")
       getMock.mockResolvedValueOnce([
@@ -281,7 +228,7 @@ describe("ApiKeysPanel", () => {
     })
   })
 
-  describe("one-time key lifecycle (Task 43)", () => {
+  describe("one-time key lifecycle", () => {
     it("open the generate modal → submit → reveal shows the raw key → Done clears it", async () => {
       const user = userEvent.setup()
       setRole("owner")
@@ -297,20 +244,16 @@ describe("ApiKeysPanel", () => {
         raw_key: "cx_live_abc123_TESTONLY",
       })
       render(<ApiKeysPanel />, { wrapper: makeWrapper() })
-      // Open the generate modal.
       const generateBtn = await screen.findByTestId("api-keys-generate-button")
       fireEvent.click(generateBtn)
-      // Fill in + submit.
       const input = await screen.findByTestId("api-key-name-input")
       await user.type(input, "My Key")
       fireEvent.click(screen.getByTestId("api-key-submit"))
-      // The reveal opens with the raw key.
       await waitFor(() => {
         expect(screen.getByTestId("api-key-reveal-modal")).toBeInTheDocument()
       })
       const revealValue = screen.getByTestId("api-key-reveal-value")
       expect(revealValue).toHaveTextContent("cx_live_abc123_TESTONLY")
-      // Done closes the reveal (raw key gone from view).
       fireEvent.click(screen.getByTestId("api-key-reveal-done"))
       await waitFor(() => {
         expect(screen.queryByTestId("api-key-reveal-modal")).not.toBeInTheDocument()
@@ -318,7 +261,7 @@ describe("ApiKeysPanel", () => {
     })
   })
 
-  describe("revoke flow (Task 45)", () => {
+  describe("revoke flow", () => {
     it("open confirm → cancel → no mutation fires", async () => {
       const user = userEvent.setup()
       setRole("owner")
@@ -342,6 +285,28 @@ describe("ApiKeysPanel", () => {
       expect(deleteMock).not.toHaveBeenCalled()
     })
 
+    it("keeps the dialog open and says why when revoking fails", async () => {
+      const user = userEvent.setup()
+      setRole("owner")
+      getMock.mockResolvedValueOnce([
+        {
+          id: "k-1",
+          tenant_id: "t-1",
+          name: "My Key",
+          scopes: [],
+          last_used_at: null,
+          revoked_at: null,
+          created_at: "2026-08-19T00:00:00Z",
+        },
+      ])
+      deleteMock.mockRejectedValueOnce(new ApiError(500, {}))
+      render(<ApiKeysPanel />, { wrapper: makeWrapper() })
+      fireEvent.click(await screen.findByTestId("api-key-revoke-k-1"))
+      await user.click(await screen.findByTestId("revoke-api-key-confirm-button"))
+      expect(await screen.findByRole("alert")).toHaveTextContent(/server hit an error/i)
+      expect(screen.getByTestId("revoke-api-key-confirm")).toBeInTheDocument()
+    })
+
     it("open confirm → confirm → DELETE /api-keys/{id} fires", async () => {
       const user = userEvent.setup()
       setRole("owner")
@@ -356,9 +321,6 @@ describe("ApiKeysPanel", () => {
           created_at: "2026-08-19T00:00:00Z",
         },
       ])
-      // The mutation's onSuccess invalidates the
-      // list; we return the empty list to model
-      // "key is now revoked (and filtered out)".
       getMock.mockResolvedValueOnce([])
       deleteMock.mockResolvedValueOnce({
         id: "k-1",
@@ -375,7 +337,7 @@ describe("ApiKeysPanel", () => {
       const confirmBtn = await screen.findByTestId("revoke-api-key-confirm-button")
       await user.click(confirmBtn)
       await waitFor(() => {
-        expect(deleteMock).toHaveBeenCalledWith("/api/v1/api-keys/k-1", expect.objectContaining({}))
+        expect(deleteMock).toHaveBeenCalledWith("/api/v1/api-keys/k-1")
       })
     })
   })

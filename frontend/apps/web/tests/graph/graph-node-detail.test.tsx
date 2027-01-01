@@ -1,35 +1,16 @@
-/**
- * GraphNodeDetail — F6 Part 2 + Part 3.
- *
- * The card now consumes the real ``KGEntity``
- * (not the rendering-only ``GraphNode``).
- * Tests pin:
- *   - hidden when no entity is selected
- *   - shows the entity's name + type + id
- *   - shows the description when present
- *   - shows the canonical_id when present
- *   - shows the source_chunk_id when present
- *   - lists relations with their types +
- *     confidence
- *   - "No connected relationships found"
- *     when relations is empty (Task 20)
- *   - "Relations unavailable + Retry" when the
- *     relations query errored (Task 19)
- *   - close button calls onClose
- *   - Escape key calls onClose
- */
+/** GraphNodeDetail: the selected entity, its relations by name, errors and closing. */
 
 import { fireEvent, render, screen } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 
-import { GraphNodeDetail } from "@/components/graph"
+import { GraphNodeDetail, type GraphNodeDetailProps } from "@/components/graph/graph-node-detail"
 import type { KGEntity, KGRelationship } from "@/types/kg"
 
 const sampleEntity: KGEntity = {
   id: "cortex",
   tenant_id: "t1",
   name: "Cortex",
-  entity_type: "system",
+  entity_type: "technology",
   description: "An AI platform.",
   properties: {},
   canonical_id: null,
@@ -55,7 +36,7 @@ const sampleRelations: KGRelationship[] = [
     tenant_id: "t1",
     source_entity_id: "docs",
     target_entity_id: "cortex",
-    relationship_type: "mentions",
+    relationship_type: "depends_on",
     confidence: 0.74,
     properties: {},
     source_chunk_id: "c2",
@@ -63,91 +44,82 @@ const sampleRelations: KGRelationship[] = [
   },
 ]
 
+const nameById = new Map([["search", "Hybrid search"]])
+
+function renderPanel(props: Partial<GraphNodeDetailProps> = {}) {
+  const handlers = { onClose: vi.fn(), onSelect: vi.fn() }
+  render(
+    <GraphNodeDetail
+      entity={sampleEntity}
+      relations={[]}
+      nameById={nameById}
+      {...handlers}
+      {...props}
+    />,
+  )
+  return handlers
+}
+
 describe("GraphNodeDetail", () => {
-  it("renders nothing when no entity is selected", () => {
-    const { container } = render(
-      <GraphNodeDetail entity={null} relations={[]} onClose={() => {}} />,
-    )
-    expect(container.firstChild).toBeNull()
-  })
-
-  it("renders the entity name + type + id when an entity is selected", () => {
-    render(<GraphNodeDetail entity={sampleEntity} relations={[]} onClose={() => {}} />)
-    expect(screen.getByTestId("graph-node-detail-name")).toHaveTextContent("Cortex")
-    expect(screen.getByTestId("graph-node-detail-type")).toHaveTextContent("system")
-    expect(screen.getByTestId("graph-node-detail-id")).toHaveTextContent("cortex")
-  })
-
-  it("shows the description when the entity has one", () => {
-    render(<GraphNodeDetail entity={sampleEntity} relations={[]} onClose={() => {}} />)
+  it("shows name, type and description, and takes the focus", () => {
+    renderPanel()
+    expect(screen.getByRole("heading", { level: 2, name: "Cortex" })).toBeInTheDocument()
+    expect(screen.getByTestId("graph-node-detail-type")).toHaveTextContent("technology")
     expect(screen.getByTestId("graph-node-detail-description")).toHaveTextContent("An AI platform.")
+    expect(screen.getByRole("button", { name: /close node detail/i })).toHaveFocus()
   })
 
-  it("shows the canonical id when the entity is a duplicate", () => {
-    render(
-      <GraphNodeDetail
-        entity={{ ...sampleEntity, canonical_id: "primary-entity-id" }}
-        relations={[]}
-        onClose={() => {}}
-      />,
-    )
-    expect(screen.getByTestId("graph-node-detail-canonical")).toHaveTextContent("primary-entity-id")
-  })
-
-  it("shows the source chunk id when the entity has one", () => {
-    render(
-      <GraphNodeDetail
-        entity={{ ...sampleEntity, source_chunk_id: "chunk-1" }}
-        relations={[]}
-        onClose={() => {}}
-      />,
-    )
-    expect(screen.getByTestId("graph-node-detail-source-chunk")).toHaveTextContent("chunk-1")
-  })
-
-  it("lists relations with type + confidence", () => {
-    render(<GraphNodeDetail entity={sampleEntity} relations={sampleRelations} onClose={() => {}} />)
-    expect(screen.getByTestId("graph-relation-r1")).toBeInTheDocument()
-    expect(screen.getByTestId("graph-relation-r2")).toBeInTheDocument()
-    expect(screen.getByText("uses")).toBeInTheDocument()
-    expect(screen.getByText("92.0%")).toBeInTheDocument()
-    expect(screen.getByText("mentions")).toBeInTheDocument()
-    expect(screen.getByText("74.0%")).toBeInTheDocument()
-  })
-
-  it("shows the empty state when relations is empty (Task 20)", () => {
-    render(<GraphNodeDetail entity={sampleEntity} relations={[]} onClose={() => {}} />)
-    expect(screen.getByText(/no connected relationships found/i)).toBeInTheDocument()
-  })
-
-  it("shows a Relations-unavailable + Retry when the relations query errored (Task 19)", () => {
-    const onRetryRelations = vi.fn()
-    render(
-      <GraphNodeDetail
-        entity={sampleEntity}
-        relations={[]}
-        onClose={() => {}}
-        relationsError
-        onRetryRelations={onRetryRelations}
-      />,
-    )
-    const alert = screen.getByRole("alert")
-    expect(alert).toHaveTextContent(/relations unavailable/i)
-    const retry = screen.getByRole("button", { name: /retry/i })
-    fireEvent.click(retry)
-    expect(onRetryRelations).toHaveBeenCalled()
-  })
-
-  it("calls onClose when the close button is clicked", () => {
-    const onClose = vi.fn()
-    render(<GraphNodeDetail entity={sampleEntity} relations={[]} onClose={onClose} />)
+  it("can be closed while the entity loads", () => {
+    const { onClose } = renderPanel({ entity: null })
+    expect(screen.getByText(/loading entity/i)).toBeInTheDocument()
     fireEvent.click(screen.getByRole("button", { name: /close node detail/i }))
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
-  it("calls onClose when Escape is pressed", () => {
-    const onClose = vi.fn()
-    render(<GraphNodeDetail entity={sampleEntity} relations={[]} onClose={onClose} />)
+  it("offers a retry when the entity fails to load", () => {
+    const onRetry = vi.fn()
+    renderPanel({ entity: null, error: new Error("boom"), onRetry })
+    expect(screen.getByRole("alert")).toHaveTextContent(/couldn't load this entity/i)
+    fireEvent.click(screen.getByRole("button", { name: /try again/i }))
+    expect(onRetry).toHaveBeenCalled()
+  })
+
+  it("reads each relation as a sentence, in its direction, with its confidence", () => {
+    renderPanel({ relations: sampleRelations })
+    expect(screen.getByTestId("graph-relation-r1")).toHaveTextContent(
+      "Cortex uses Hybrid search92%",
+    )
+    expect(screen.getByTestId("graph-relation-r2")).toHaveTextContent(
+      "Unnamed entity depends on Cortex74%",
+    )
+  })
+
+  it("leads to the connected entity", () => {
+    const { onSelect } = renderPanel({ relations: sampleRelations })
+    fireEvent.click(screen.getByRole("button", { name: "Hybrid search" }))
+    expect(onSelect).toHaveBeenCalledWith("search")
+  })
+
+  it("says when there are no relations", () => {
+    renderPanel()
+    expect(screen.getByText(/not connected to another entity/i)).toBeInTheDocument()
+  })
+
+  it("keeps the entity and offers a retry when only the relations fail", () => {
+    const onRetryRelations = vi.fn()
+    renderPanel({ relationsError: true, onRetryRelations })
+    expect(screen.getByRole("heading", { name: "Cortex" })).toBeInTheDocument()
+    expect(screen.getByRole("alert")).toHaveTextContent(/couldn't load the relations/i)
+    fireEvent.click(screen.getByRole("button", { name: /retry/i }))
+    expect(onRetryRelations).toHaveBeenCalled()
+  })
+
+  it("closes on Escape, unless the search field used it", () => {
+    const { onClose } = renderPanel()
+    const used = new KeyboardEvent("keydown", { key: "Escape", cancelable: true })
+    used.preventDefault()
+    fireEvent(window, used)
+    expect(onClose).not.toHaveBeenCalled()
     fireEvent.keyDown(window, { key: "Escape" })
     expect(onClose).toHaveBeenCalledTimes(1)
   })

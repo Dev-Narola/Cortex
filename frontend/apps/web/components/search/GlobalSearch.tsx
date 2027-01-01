@@ -1,7 +1,4 @@
-/**
- * GlobalSearch — the topbar search trigger. Click or ⌘K / Ctrl+K opens the
- * Search page (or focuses its field when already there).
- */
+/** Opens the search page, or focuses its field when already there. Also on Ctrl/Cmd+K. */
 
 "use client"
 
@@ -35,13 +32,11 @@ export function GlobalSearch(): ReactNode {
       type="button"
       onClick={open}
       aria-keyshortcuts="Control+K Meta+K"
-      className="inline-flex h-9 w-full min-w-0 max-w-md items-center gap-2 rounded-full border border-border bg-card px-3.5 text-left text-sm text-faint shadow-xs transition-colors hover:border-border-strong hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="inline-flex h-9 w-full min-w-0 max-w-md cursor-pointer items-center gap-2 rounded-md border border-border bg-background-2 px-3 text-left text-sm text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
-      <Icon name="Search" className="h-4 w-4 shrink-0" aria-hidden />
-      <span className="flex-1 truncate">Search knowledge…</span>
-      <kbd className="hidden items-center gap-0.5 rounded-md border border-border px-1.5 py-0.5 font-mono text-[10px] sm:inline-flex">
-        ⌘K
-      </kbd>
+      <Icon name="Search" size="sm" tone="current" />
+      <span className="flex-1 truncate">Search your documents</span>
+      <kbd className="hidden font-mono text-xs text-faint sm:inline">Ctrl K</kbd>
     </button>
   )
 }

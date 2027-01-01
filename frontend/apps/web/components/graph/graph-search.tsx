@@ -1,109 +1,47 @@
-/**
- * GraphSearch — the floating search bar.
- *
- * **F6 Part 2 (Task 12).** The bar now drives
- * a TanStack Query (``useKGSearch``) — the
- * debounce is handled by the explorer via
- * ``useDeferredValue`` (so the hook can also
- * drive the loading indicator). The bar is
- * still a controlled input + clear button;
- * the only changes from Part 1 are:
- *   - ``onQuery`` is now a real change
- *     notification (not a submit)
- *   - ``value`` is the controlled string
- *   - The empty Enter behaviour is removed
- *     (the bar now drives an always-on search)
- *
- * **UX contract (Part 2).**
- *   - Controlled input. The explorer owns the
- *     string.
- *   - Single-line text field with a leading
- *     search icon + a clear button (when the
- *     field has content).
- *   - Escape clears the field.
- *   - Submit (Enter) is intentionally a no-op
- *     — the search runs on every keystroke
- *     (debounced by the explorer's
- *     ``useDeferredValue``). The TanStack
- *     hook has a 2-char minimum + a 30s
- *     staleTime so this isn't a flood.
- *
- * **Slate surface.** The bar uses a translucent
- * Slate background (Slate-700 at 80% alpha) with
- * a subtle ring on focus. Translucency matters
- * here because the canvas behind it needs to
- * stay visible — the bar is a control surface,
- * not a content surface.
- */
+/** The search field over the graph. Every change searches; Escape clears. */
 
 "use client"
-
-import type { ChangeEvent, KeyboardEvent } from "react"
 
 import { Icon } from "@cortex/ui"
 
 export interface GraphSearchProps {
-  /** The current query (controlled). */
   value: string
-  /** Fires on every change (debounced upstream
-   *  by the explorer's ``useDeferredValue``). */
   onQuery: (query: string) => void
-  /** Accessible label. Default "Search knowledge graph". */
-  label?: string
-  /** Placeholder text. Default "Search knowledge graph…". */
-  placeholder?: string
 }
 
-export function GraphSearch({
-  onQuery,
-  value,
-  label = "Search knowledge graph",
-  placeholder = "Search knowledge graph…",
-}: GraphSearchProps) {
-  function handleChange(e: ChangeEvent<HTMLInputElement>) {
-    onQuery(e.target.value)
-  }
-
-  function handleKeyDown(e: KeyboardEvent<HTMLInputElement>) {
-    if (e.key === "Escape" && value !== "") {
-      e.preventDefault()
-      onQuery("")
-    }
-  }
-
-  function handleClear() {
-    onQuery("")
-  }
-
+export function GraphSearch({ value, onQuery }: GraphSearchProps) {
   return (
     <search
       aria-label="Search the knowledge graph"
       data-testid="graph-search"
-      className="pointer-events-auto w-full max-w-sm"
+      className="flex h-10 items-center gap-2 rounded-md border border-input bg-background pl-3 text-sm focus-within:border-ring focus-within:ring-1 focus-within:ring-ring hover:border-foreground/50 [@media(pointer:coarse)]:h-11"
     >
-      <div className="glass flex h-10 w-full items-center gap-2 rounded-full px-4 text-sm text-foreground shadow-md focus-within:ring-2 focus-within:ring-ring/50">
-        <Icon name="Search" size="sm" tone="muted" aria-hidden />
-        <input
-          type="search"
-          name="graph-query"
-          aria-label={label}
-          placeholder={placeholder}
-          value={value}
-          onChange={handleChange}
-          onKeyDown={handleKeyDown}
-          className="h-full w-full min-w-0 flex-1 border-0 bg-transparent p-0 text-sm text-foreground placeholder:text-faint outline-none focus:outline-none focus:ring-0"
-        />
-        {value ? (
-          <button
-            type="button"
-            onClick={handleClear}
-            aria-label="Clear search"
-            className="inline-flex shrink-0 items-center justify-center rounded-sm p-0.5 text-faint transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-          >
-            <Icon name="X" size="xs" />
-          </button>
-        ) : null}
-      </div>
+      <Icon name="Search" size="sm" tone="muted" />
+      <input
+        type="search"
+        name="graph-query"
+        aria-label="Search knowledge graph"
+        placeholder="Find a person, product, place…"
+        value={value}
+        onChange={(e) => onQuery(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && value !== "") {
+            e.preventDefault()
+            onQuery("")
+          }
+        }}
+        className="h-full min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-faint [&::-webkit-search-cancel-button]:hidden"
+      />
+      {value ? (
+        <button
+          type="button"
+          onClick={() => onQuery("")}
+          aria-label="Clear search"
+          className="flex h-full w-10 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          <Icon name="X" size="sm" tone="current" />
+        </button>
+      ) : null}
     </search>
   )
 }

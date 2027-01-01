@@ -1,22 +1,5 @@
-/**
- * RevokeApiKeyConfirm — confirmation dialog before
- * destroying an API key.
- *
- * **F7 Part 2 (Tasks 24, 25).** The spec is
- * explicit: "Don't make revocation happen from
- * a single accidental click." A non-trivial
- * mutation (deletes the auth material for an
- * external integration) always goes through a
- * confirmation step.
- *
- * **The mutation is owned by the parent.** This
- * component is the dialog chrome + the loading
- * state; the parent calls `useRevokeApiKey()` and
- * passes the pending state in. We pass the
- * `pending` flag + the `error` flag so the
- * dialog can render the right affordance (Try
- * again vs Revoke).
- */
+/** Asks before a key is revoked, because that cannot be undone. */
+
 "use client"
 
 import {
@@ -27,72 +10,48 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  Icon,
 } from "@cortex/ui"
 
-export interface RevokeApiKeyConfirmProps {
-  /** Controlled open state. */
-  open: boolean
-  /** Notifies the parent of open / close. */
-  onOpenChange: (open: boolean) => void
-  /** The key being revoked — used to render the
-   *  human-friendly name in the dialog body. */
-  keyName: string | null
-  /** True while the revoke mutation is in flight. */
-  pending?: boolean
-  /** Called when the user confirms. The parent
-   *  fires the mutation. */
-  onConfirm: () => void
-}
+import { useRevokeApiKey } from "@/hooks/api-keys"
+import { toFrontendError } from "@/lib/http/errors"
+import type { ApiKey } from "@/services/api-keys"
 
-export function RevokeApiKeyConfirm({
-  open,
-  onOpenChange,
-  keyName,
-  pending = false,
-  onConfirm,
-}: RevokeApiKeyConfirmProps) {
+export function RevokeApiKeyConfirm({ apiKey, onClose }: { apiKey: ApiKey; onClose: () => void }) {
+  const revoke = useRevokeApiKey()
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="md" data-testid="revoke-api-key-confirm">
+    <Dialog open onOpenChange={(open) => !open && !revoke.isPending && onClose()}>
+      <DialogContent data-testid="revoke-api-key-confirm">
         <DialogHeader>
-          <DialogTitle>Revoke API key?</DialogTitle>
+          <DialogTitle>Revoke this key?</DialogTitle>
           <DialogDescription>
-            This will immediately invalidate{" "}
-            <span className="font-medium text-foreground">{keyName ?? "this key"}</span>. Any tool
-            using it will lose access on the next request.
+            Every program that uses{" "}
+            <span className="font-medium text-foreground [overflow-wrap:anywhere]">
+              {apiKey.name}
+            </span>{" "}
+            loses access at once. You can't undo this.
           </DialogDescription>
         </DialogHeader>
-        <DialogFooter className="gap-2 sm:gap-2">
+        {revoke.isError ? (
+          <p role="alert" className="text-sm text-destructive">
+            {toFrontendError(revoke.error).message}
+          </p>
+        ) : null}
+        <DialogFooter className="gap-2 sm:gap-0">
           <Button
-            type="button"
             variant="ghost"
-            size="sm"
-            onClick={() => onOpenChange(false)}
-            disabled={pending}
+            onClick={onClose}
+            disabled={revoke.isPending}
             data-testid="revoke-api-key-cancel"
           >
             Cancel
           </Button>
           <Button
-            type="button"
             variant="destructive"
-            size="sm"
-            onClick={onConfirm}
-            disabled={pending}
+            onClick={() => revoke.mutate(apiKey.id, { onSuccess: onClose })}
+            loading={revoke.isPending}
             data-testid="revoke-api-key-confirm-button"
           >
-            {pending ? (
-              <>
-                <Icon name="RefreshCw" className="h-3.5 w-3.5 animate-spin" />
-                <span>Revoking…</span>
-              </>
-            ) : (
-              <>
-                <Icon name="X" className="h-3.5 w-3.5" />
-                <span>Revoke</span>
-              </>
-            )}
+            {revoke.isPending ? "Revoking…" : "Revoke"}
           </Button>
         </DialogFooter>
       </DialogContent>

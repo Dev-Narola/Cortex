@@ -1,10 +1,4 @@
-/**
- * AgentsView — list, create, run and delete agents (`/api/v1/agents`).
- *
- * Runs are synchronous on the backend: the dialog waits for the loop to
- * finish, shows the answer and its stats, and links to the run inspector
- * (`/app/agents/[agentId]/runs/[runId]`) for the step-by-step trace.
- */
+/** The workspace's agents: list, create, run and delete. */
 
 "use client"
 
@@ -14,7 +8,6 @@ import { type FormEvent, useState } from "react"
 import {
   Badge,
   Button,
-  Card,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -22,6 +15,7 @@ import {
   DialogHeader,
   DialogTitle,
   EmptyState,
+  ErrorState,
   Icon,
   Input,
   Label,
@@ -32,12 +26,12 @@ import {
 } from "@cortex/ui"
 
 import { useAgents, useCreateAgent, useDeleteAgent, useExecuteAgent } from "@/hooks/agents"
+import { useCurrentUserRole } from "@/hooks/auth/useCurrentUserRole"
 import { toFrontendError } from "@/lib/http/errors"
-import { formatRelative } from "@/lib/utils/date"
+import { formatRelative } from "@/lib/utils/format"
 import type { Agent } from "@/services/agents"
 
-// The model the production server is configured with; runs always use the
-// server's configured model (see FRONTEND_API_GAPS.md).
+// The model that production is configured with.
 const DEFAULT_MODEL = "openai/gpt-oss-20b"
 
 function CreateAgentDialog({
@@ -81,8 +75,7 @@ function CreateAgentDialog({
         <DialogHeader>
           <DialogTitle>New agent</DialogTitle>
           <DialogDescription>
-            An agent answers with your knowledge base as its tool, looping until it has an answer or
-            hits its limits.
+            An agent searches your documents, as often as it needs, and then writes an answer.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={onSubmit} className="space-y-4" id="create-agent-form">
@@ -97,7 +90,7 @@ function CreateAgentDialog({
             />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="agent-description">Description</Label>
+            <Label htmlFor="agent-description">What it does (optional)</Label>
             <Input
               id="agent-description"
               maxLength={2000}
@@ -106,18 +99,18 @@ function CreateAgentDialog({
             />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="agent-prompt">Instructions (system prompt)</Label>
+            <Label htmlFor="agent-prompt">Instructions</Label>
             <Textarea
               id="agent-prompt"
               required
               rows={5}
               value={form.system_prompt}
               onChange={set("system_prompt")}
-              placeholder="You are a support analyst. Answer only from the knowledge base and cite sources."
+              placeholder="You are a support analyst. Answer only from the documents, and name them."
             />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="agent-model">Model label</Label>
+            <Label htmlFor="agent-model">Model</Label>
             <Input
               id="agent-model"
               required
@@ -126,8 +119,8 @@ function CreateAgentDialog({
               onChange={set("model")}
               className="font-mono"
             />
-            <p className="text-xs text-faint">
-              Stored on the agent. Runs use the model configured on the server.
+            <p className="text-xs text-muted-foreground">
+              The model provider of this server must offer it.
             </p>
           </div>
         </form>
@@ -158,21 +151,20 @@ function RunAgentDialog({ agent, onClose }: { agent: Agent | null; onClose: () =
     <Dialog open={!!agent} onOpenChange={(o) => (o ? null : close())}>
       <DialogContent size="lg">
         <DialogHeader>
-          <DialogTitle>Run {agent?.name}</DialogTitle>
+          <DialogTitle className="break-words pr-8 leading-snug">Run {agent?.name}</DialogTitle>
           <DialogDescription>
-            Runs can take up to a minute while the agent searches and reasons.
+            The agent works until it has an answer, for one minute at most.
           </DialogDescription>
         </DialogHeader>
         <form
           id="run-agent-form"
+          className="space-y-1.5"
           onSubmit={(e) => {
             e.preventDefault()
             if (agent && message.trim()) run.mutate({ id: agent.id, message: message.trim() })
           }}
         >
-          <Label htmlFor="agent-message" className="sr-only">
-            Task
-          </Label>
+          <Label htmlFor="agent-message">Task</Label>
           <Textarea
             id="agent-message"
             required
@@ -186,7 +178,8 @@ function RunAgentDialog({ agent, onClose }: { agent: Agent | null; onClose: () =
         </form>
         <div aria-live="polite">
           {run.isPending ? (
-            <output className="space-y-2" aria-label="Agent running">
+            <output className="block space-y-2.5 border-t border-foreground pt-4">
+              <span className="sr-only">The agent is working…</span>
               <Skeleton size="h-4 w-3/4" />
               <Skeleton size="h-4 w-2/3" />
               <Skeleton size="h-4 w-1/2" />
@@ -194,24 +187,24 @@ function RunAgentDialog({ agent, onClose }: { agent: Agent | null; onClose: () =
           ) : run.isError ? (
             <p className="text-sm text-error">{toFrontendError(run.error).message}</p>
           ) : run.data ? (
-            <div className="space-y-3">
-              <div className="max-h-72 overflow-y-auto rounded-xl bg-muted p-4 text-sm leading-relaxed whitespace-pre-wrap text-foreground">
+            <div className="space-y-3 border-t border-foreground pt-3">
+              <h3 className="text-[0.9375rem] font-semibold">Answer</h3>
+              <p className="max-h-72 overflow-y-auto whitespace-pre-wrap break-words text-base leading-relaxed">
                 {run.data.result || "The agent finished without an answer."}
-              </div>
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                <span>Status: {run.data.status}</span>
-                <span className="tabular">{run.data.iterations} iterations</span>
-                <span className="tabular">{run.data.tool_calls} tool calls</span>
-                {run.data.stop_reason ? <span>Stopped: {run.data.stop_reason}</span> : null}
-                {agent ? (
-                  <Link
-                    href={`/app/agents/${agent.id}/runs/${run.data.run_id}` as never}
-                    className="ml-auto text-brand-ink hover:underline"
-                  >
-                    Inspect run
-                  </Link>
-                ) : null}
-              </div>
+              </p>
+              {run.data.status !== "completed" && run.data.stop_reason ? (
+                <p className="text-sm text-muted-foreground">
+                  The run ended early: {run.data.stop_reason.replaceAll("_", " ")}
+                </p>
+              ) : null}
+              {agent ? (
+                <Link
+                  href={`/app/agents/${agent.id}/runs/${run.data.run_id}` as never}
+                  className="inline-block rounded-sm text-sm font-medium text-brand-ink underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  See the steps of this run
+                </Link>
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -234,9 +227,9 @@ function DeleteAgentDialog({ agent, onClose }: { agent: Agent | null; onClose: (
     <Dialog open={!!agent} onOpenChange={(o) => (o ? null : onClose())}>
       <DialogContent size="sm">
         <DialogHeader>
-          <DialogTitle>Delete {agent?.name}?</DialogTitle>
+          <DialogTitle className="break-words pr-8 leading-snug">Delete {agent?.name}?</DialogTitle>
           <DialogDescription>
-            The agent is removed for everyone in this workspace. Past runs stay in the audit log.
+            The agent is removed for everyone in this workspace. This cannot be undone.
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>
@@ -270,94 +263,99 @@ function DeleteAgentDialog({ agent, onClose }: { agent: Agent | null; onClose: (
 
 export function AgentsView() {
   const agents = useAgents()
+  const canEdit = useCurrentUserRole() !== "viewer"
   const [creating, setCreating] = useState(false)
   const [running, setRunning] = useState<Agent | null>(null)
   const [deleting, setDeleting] = useState<Agent | null>(null)
   const items = agents.data?.items ?? []
 
   return (
-    <div className="mx-auto flex max-w-7xl flex-col gap-6">
+    <div className="flex max-w-5xl flex-col gap-6">
       <PageHeader
         title="Agents"
-        description="Multi-step agents that search your knowledge base to complete a task."
+        description="Give an agent instructions once, then run it on a task. It searches your documents in several steps."
         actions={
-          <Button onClick={() => setCreating(true)}>
-            <Icon name="Plus" className="h-4 w-4" aria-hidden />
-            New agent
-          </Button>
+          canEdit ? (
+            <Button onClick={() => setCreating(true)}>
+              <Icon name="Plus" tone="current" />
+              New agent
+            </Button>
+          ) : undefined
         }
       />
 
       {agents.isLoading ? (
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <output className="block divide-y divide-divider border-t border-foreground">
+          <span className="sr-only">Loading agents…</span>
           {[0, 1, 2].map((i) => (
-            <Skeleton key={i} size="h-44 w-full" className="rounded-2xl" />
+            <div key={i} className="space-y-3 py-5">
+              <Skeleton size="h-4 w-48" />
+              <Skeleton size="h-3 w-96" className="max-w-full" />
+            </div>
           ))}
-        </div>
-      ) : agents.isError ? (
-        <Card radius="xl" className="flex items-center justify-between gap-4">
-          <p className="text-sm text-muted-foreground">Couldn't load agents.</p>
-          <Button variant="outline" size="sm" onClick={() => void agents.refetch()}>
-            Retry
-          </Button>
-        </Card>
+        </output>
+      ) : agents.isLoadingError ? (
+        <ErrorState
+          title="Couldn't load the agents"
+          description={toFrontendError(agents.error).message}
+          onRetry={() => void agents.refetch()}
+        />
       ) : items.length === 0 ? (
         <EmptyState
           icon="Bot"
           title="No agents yet"
-          description="Create an agent with instructions for a recurring task, then run it against your knowledge base."
-          actionLabel="New agent"
-          onAction={() => setCreating(true)}
+          description={
+            canEdit
+              ? "Create an agent with instructions for a task that comes back, then run it on your documents."
+              : "Members of this workspace can create agents. They will show up here."
+          }
+          {...(canEdit ? { actionLabel: "New agent", onAction: () => setCreating(true) } : {})}
         />
       ) : (
-        <ul className="stagger-rise grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <ul className="divide-y divide-divider border-t border-foreground">
           {items.map((a) => (
-            <li key={a.id}>
-              <Card
-                variant="interactive"
-                radius="xl"
-                className="flex h-full cursor-default flex-col gap-3"
-              >
-                <div className="flex items-start gap-3">
-                  <span
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-soft text-brand"
-                    aria-hidden
-                  >
-                    <Icon name="Bot" className="h-4 w-4" />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <h2 className="truncate font-display text-base font-semibold text-foreground">
-                      {a.name}
-                    </h2>
-                    <p className="truncate font-mono text-xs text-faint">{a.model}</p>
-                  </div>
-                  <Badge
-                    variant={a.status === "active" ? "success" : "secondary"}
-                    className="capitalize"
-                  >
-                    {a.status}
-                  </Badge>
-                </div>
-                <p className="line-clamp-2 min-h-10 text-sm text-muted-foreground">
+            <li
+              key={a.id}
+              className="flex flex-col gap-3 py-5 sm:flex-row sm:items-start sm:justify-between sm:gap-8"
+            >
+              <div className="min-w-0">
+                <h2 className="flex flex-wrap items-center gap-2 text-base font-semibold">
+                  <span className="min-w-0 break-words">{a.name}</span>
+                  {/* Active is the normal state; only another one needs a word. */}
+                  {a.status === "active" ? null : (
+                    <Badge variant="secondary" className="capitalize">
+                      {a.status}
+                    </Badge>
+                  )}
+                </h2>
+                <p className="mt-1 line-clamp-2 max-w-[70ch] break-words text-sm text-muted-foreground">
                   {a.description || a.system_prompt}
                 </p>
-                <div className="mt-auto flex items-center gap-2 border-t border-divider pt-3">
-                  <span className="text-xs text-faint">Updated {formatRelative(a.updated_at)}</span>
+                <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                  <span className="break-all font-mono">{a.model}</span>
+                  <span>Updated {formatRelative(a.updated_at)}</span>
+                </p>
+              </div>
+              {canEdit ? (
+                <div className="flex shrink-0 gap-1">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setRunning(a)}
+                    disabled={a.status !== "active"}
+                  >
+                    Run
+                  </Button>
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="ml-auto"
                     aria-label={`Delete ${a.name}`}
                     onClick={() => setDeleting(a)}
                   >
-                    <Icon name="Trash2" className="h-4 w-4" aria-hidden />
-                  </Button>
-                  <Button size="sm" onClick={() => setRunning(a)} disabled={a.status !== "active"}>
-                    <Icon name="Play" className="h-3.5 w-3.5" aria-hidden />
-                    Run
+                    Delete
                   </Button>
                 </div>
-              </Card>
+              ) : null}
             </li>
           ))}
         </ul>

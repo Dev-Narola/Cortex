@@ -1,117 +1,29 @@
-/**
- * Documents service — F3 Part 2 (Task 12).
- *
- * Verifies the api-client wrapper for `GET /documents`
- * + `GET /documents/{id}`. We mock the api-client
- * singleton so the tests don't depend on the network.
- */
+import { expect, it, vi } from "vitest"
 
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { deleteDocument, reprocessDocument, uploadDocument } from "@/services/documents"
 
-import { getApiClient } from "@/lib/auth/api-client"
-import { getDocument, getDocuments } from "@/services/documents"
+const api = { post: vi.fn(), delete: vi.fn() }
 
-vi.mock("@/lib/auth/api-client", async () => {
-  const actual =
-    await vi.importActual<typeof import("@/lib/auth/api-client")>("@/lib/auth/api-client")
-  return {
-    ...actual,
-    getApiClient: vi.fn(),
-    resetApiClient: vi.fn(),
-  }
+vi.mock("@/lib/auth/api-client", () => ({ getApiClient: () => api }))
+
+it("sends the file as form data and passes the abort signal on", async () => {
+  const { signal } = new AbortController()
+  const file = new File(["x"], "notes.md")
+  await uploadDocument({ file, signal })
+  const [path, body, options] = api.post.mock.lastCall ?? []
+  expect(path).toBe("/api/v1/documents")
+  expect((body as FormData).get("file")).toMatchObject({ name: "notes.md" })
+  expect(options).toEqual({ signal })
 })
 
-const getApiClientMock = vi.mocked(getApiClient)
+it("retries a failed document on another route than an indexed one", async () => {
+  await reprocessDocument({ id: "d-1", retry: false })
+  expect(api.post).toHaveBeenLastCalledWith("/api/v1/documents/d-1/reprocess")
+  await reprocessDocument({ id: "d-1", retry: true })
+  expect(api.post).toHaveBeenLastCalledWith("/api/v1/documents/d-1/retry")
+})
 
-describe("services/documents", () => {
-  afterEach(() => {
-    vi.clearAllMocks()
-  })
-
-  describe("getDocuments", () => {
-    it("calls GET /api/v1/documents with no query when called with no params", async () => {
-      const get = vi.fn().mockResolvedValue({
-        items: [],
-        total: 0,
-        limit: 50,
-        offset: 0,
-      })
-      getApiClientMock.mockReturnValue({ get } as never)
-
-      const result = await getDocuments()
-
-      expect(get).toHaveBeenCalledWith("/api/v1/documents")
-      expect(result).toEqual({ items: [], total: 0, limit: 50, offset: 0 })
-    })
-
-    it("builds the limit/offset/status query string when provided", async () => {
-      const get = vi.fn().mockResolvedValue({
-        items: [],
-        total: 0,
-        limit: 25,
-        offset: 50,
-      })
-      getApiClientMock.mockReturnValue({ get } as never)
-
-      await getDocuments({ limit: 25, offset: 50, status: "indexed" })
-
-      const calledPath = get.mock.calls[0]?.[0] as string
-      expect(calledPath).toMatch(/^\/api\/v1\/documents\?/)
-      // URLSearchParams encodes the keys deterministically;
-      // assert the substring the way the api-client will see it.
-      expect(calledPath).toContain("limit=25")
-      expect(calledPath).toContain("offset=50")
-      expect(calledPath).toContain("status=indexed")
-    })
-
-    it("omits undefined params from the query string", async () => {
-      const get = vi.fn().mockResolvedValue({
-        items: [],
-        total: 0,
-        limit: 50,
-        offset: 0,
-      })
-      getApiClientMock.mockReturnValue({ get } as never)
-
-      await getDocuments({ limit: 10 })
-
-      const calledPath = get.mock.calls[0]?.[0] as string
-      expect(calledPath).toBe("/api/v1/documents?limit=10")
-      expect(calledPath).not.toContain("offset=")
-      expect(calledPath).not.toContain("status=")
-    })
-
-    it("propagates api-client errors", async () => {
-      const get = vi.fn().mockRejectedValue(new Error("boom"))
-      getApiClientMock.mockReturnValue({ get } as never)
-
-      await expect(getDocuments()).rejects.toThrow("boom")
-    })
-  })
-
-  describe("getDocument", () => {
-    it("calls GET /api/v1/documents/{id} with the encoded id", async () => {
-      const get = vi.fn().mockResolvedValue({
-        id: "doc-1",
-        title: "x",
-        mime_type: "text/plain",
-        status: "indexed",
-        created_at: "2025-01-01T00:00:00Z",
-      })
-      getApiClientMock.mockReturnValue({ get } as never)
-
-      await getDocument("doc-1")
-
-      expect(get).toHaveBeenCalledWith("/api/v1/documents/doc-1")
-    })
-
-    it("URL-encodes ids with special characters", async () => {
-      const get = vi.fn().mockResolvedValue({ id: "a/b" })
-      getApiClientMock.mockReturnValue({ get } as never)
-
-      await getDocument("a/b")
-
-      expect(get).toHaveBeenCalledWith("/api/v1/documents/a%2Fb")
-    })
-  })
+it("escapes the id", async () => {
+  await deleteDocument("a/b")
+  expect(api.delete).toHaveBeenCalledWith("/api/v1/documents/a%2Fb")
 })

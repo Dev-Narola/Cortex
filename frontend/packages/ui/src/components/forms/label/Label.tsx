@@ -1,25 +1,4 @@
-/**
- * Label — accessible form label.
- *
- * **F1 scope (Task 14).** Built on Radix so screen readers
- * announce the field correctly even when the label is
- * visually hidden. Always pair with a control that has the
- * matching `id`.
- *
- * **Required indicator.** When `required` is set, the label
- * renders a visible `*` after the children so the user can
- * see which fields are required without reading helper
- * copy. The indicator is decorative — the `required`
- * attribute on the underlying control is the source of
- * truth for screen readers.
- *
- * **Disabled state.** The label automatically dims when
- * the control it labels is disabled (via the
- * `peer-disabled` variant on the underlying Radix root).
- *
- * **Never manually style labels on pages.** This component
- * is the only place a label's typography + spacing lives.
- */
+/** Label: accessible form label. */
 
 "use client"
 

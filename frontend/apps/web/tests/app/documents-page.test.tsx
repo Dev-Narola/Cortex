@@ -1,16 +1,4 @@
-/**
- * Documents page — F3 Part 2 (Task 11).
- *
- * Verifies the four core states the page must surface:
- *   - Loading (spinner)
- *   - Empty (the "No documents yet" surface)
- *   - Error (the "Try again" surface, no row click)
- *   - Data (the table renders the rows)
- *
- * The page is a server component that mounts the
- * client `DocumentsView` — we test the view directly
- * to keep the React Query setup explicit.
- */
+/** The documents page: loading, empty, error, and the list with its filters and Retry. */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { render, screen, waitFor } from "@testing-library/react"
@@ -28,7 +16,6 @@ vi.mock("@/lib/auth/api-client", async () => {
   return {
     ...actual,
     getApiClient: vi.fn(),
-    resetApiClient: vi.fn(),
   }
 })
 
@@ -72,16 +59,12 @@ describe("DocumentsView", () => {
     expect(screen.getByRole("heading", { name: /documents/i, level: 1 })).toBeInTheDocument()
   })
 
-  it("renders the loading spinner while the initial fetch is in flight", () => {
+  it("says that it loads while the initial fetch is in flight", () => {
     getApiClientMock.mockReturnValue({
       get: vi.fn().mockReturnValue(new Promise(() => {})),
     } as never)
     render(<DocumentsView />, { wrapper: makeWrapper() })
-    // A spinner + the live-connection indicator both
-    // surface as `[role="status"]`; assert at least one
-    // is present (and that the loading surface is the
-    // spinner specifically).
-    expect(screen.getAllByRole("status").length).toBeGreaterThan(0)
+    expect(screen.getByText(/loading documents/i)).toBeInTheDocument()
   })
 
   it("renders the empty state when the backend returns 0 items", async () => {
@@ -106,8 +89,6 @@ describe("DocumentsView", () => {
     } as never)
     render(<DocumentsView />, { wrapper: makeWrapper() })
     expect(await screen.findByText(/the server hit an error/i)).toBeInTheDocument()
-    // The error surface hides the toolbar so the user is
-    // funneled to the retry button.
     expect(screen.queryByLabelText(/search documents/i)).not.toBeInTheDocument()
   })
 
@@ -144,10 +125,47 @@ describe("DocumentsView", () => {
     render(<DocumentsView />, { wrapper: makeWrapper() })
     expect(await screen.findByText("Alpha")).toBeInTheDocument()
     expect(screen.getByText("Bravo")).toBeInTheDocument()
-    // The "Failed" label appears in both the status
-    // badge and the ingestion-progress line; assert
-    // there are two matches so we know both surfaces
-    // are wired.
-    expect(screen.getAllByText("Failed").length).toBeGreaterThanOrEqual(1)
+    expect(screen.getByText("Failed", { selector: "td *" })).toBeInTheDocument()
+  })
+
+  it("narrows the list by status and by name, and back", async () => {
+    const user = userEvent.setup()
+    getApiClientMock.mockReturnValue({
+      get: vi.fn().mockResolvedValue({
+        items: [
+          makeDoc({ id: "a", title: "Alpha" }),
+          makeDoc({ id: "b", title: "Bravo", status: "failed" }),
+        ],
+        total: 2,
+        limit: 50,
+        offset: 0,
+      }),
+    } as never)
+    render(<DocumentsView />, { wrapper: makeWrapper() })
+    await user.click(await screen.findByRole("button", { name: /^failed\s*1$/i }))
+    expect(screen.getByText("Bravo")).toBeInTheDocument()
+    expect(screen.queryByText("Alpha")).toBeNull()
+
+    await user.type(screen.getByLabelText(/search documents/i), "zzz")
+    await user.click(screen.getByRole("button", { name: /clear filters/i }))
+    expect(screen.getByText("Alpha")).toBeInTheDocument()
+  })
+
+  it("retries a failed document from its row", async () => {
+    const user = userEvent.setup()
+    const post = vi.fn().mockResolvedValue({ message: "queued" })
+    getApiClientMock.mockReturnValue({
+      get: vi.fn().mockResolvedValue({
+        items: [makeDoc({ id: "b", title: "Bravo", status: "failed" })],
+        total: 1,
+        limit: 50,
+        offset: 0,
+      }),
+      post,
+    } as never)
+    render(<DocumentsView />, { wrapper: makeWrapper() })
+    await user.click(await screen.findByRole("button", { name: "Retry Bravo" }))
+    await user.click(screen.getByRole("button", { name: "Retry" }))
+    await waitFor(() => expect(post.mock.calls[0]?.[0]).toBe("/api/v1/documents/b/retry"))
   })
 })

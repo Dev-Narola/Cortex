@@ -1,9 +1,3 @@
-/**
- * Card — unit tests.
- *
- * F1 Part 3 (Task 21).
- */
-
 import { render, screen } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
 
@@ -19,27 +13,6 @@ describe("Card", () => {
     expect(card.className).toMatch(/bg-card/)
   })
 
-  it("glass variant is an opaque panel (real glass is for floating chrome only)", () => {
-    render(
-      <Card data-testid="card" variant="glass">
-        Body
-      </Card>,
-    )
-    const card = screen.getByTestId("card")
-    expect(card.className.split(" ")).not.toContain("glass")
-    expect(card.className).toMatch(/bg-card/)
-  })
-
-  it("applies variant classes", () => {
-    render(
-      <Card data-testid="card" variant="elevated">
-        Body
-      </Card>,
-    )
-    const card = screen.getByTestId("card")
-    expect(card.className).toMatch(/shadow-md/)
-  })
-
   it("applies interactive cursor + hover transitions", () => {
     render(
       <Card data-testid="card" variant="interactive">
@@ -48,18 +21,6 @@ describe("Card", () => {
     )
     const card = screen.getByTestId("card")
     expect(card.className).toMatch(/cursor-pointer/)
-  })
-
-  it("marks non-default state via data-state", () => {
-    const { rerender } = render(<Card state="default">Body</Card>)
-    expect(screen.getByText("Body").getAttribute("data-state")).toBeNull()
-
-    rerender(
-      <Card state="selected" data-testid="card">
-        Body
-      </Card>,
-    )
-    expect(screen.getByTestId("card").getAttribute("data-state")).toBe("selected")
   })
 
   it("composes Header + Title + Description + Content + Footer", () => {

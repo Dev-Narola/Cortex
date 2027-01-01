@@ -1,28 +1,4 @@
-/**
- * ConversationSocket — F4 Part 2 (Tasks 15 + 16).
- *
- * Mirrors the F3 Part 4 ingestion-socket test.
- * We stub the global WebSocket with a
- * minimal in-memory stand-in that supports
- * `addEventListener` + `send` + `close` and
- * lets the test dispatch synthetic
- * `open` / `message` / `close` events.
- *
- * **Coverage.**
- *   - URL building (path + ?token=… contract).
- *   - `sendMessage` envelope shape
- *     (`{"type": "message", "content": "…"}`).
- *   - Frame dispatch: parsed events flow
- *     through to subscribers.
- *   - State subscriptions: connection
- *     transitions surface to listeners.
- *   - Malformed frames are dropped with
- *     a `console.warn` (no crash).
- *   - `disconnect()` cancels the reconnection
- *     loop (the underlying `WebSocketClient`
- *     owns this; we just verify the close
- *     call cascades).
- */
+/** ConversationSocket: URL, message envelope, event dispatch and connection states. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -34,13 +10,11 @@ class FakeSocket {
     FakeSocket.instances = []
   }
   url: string
-  protocols?: string | string[]
   sent: string[] = []
   closed = false
   private listeners = new Map<string, Array<(e: unknown) => void>>()
-  constructor(url: string, protocols?: string | string[]) {
+  constructor(url: string) {
     this.url = url
-    this.protocols = protocols
     FakeSocket.instances.push(this)
   }
   addEventListener(name: string, cb: (e: unknown) => void): void {
@@ -64,8 +38,8 @@ beforeEach(() => {
   FakeSocket.reset()
   vi.stubGlobal(
     "WebSocket",
-    vi.fn((url: string, protocols?: string | string[]) => {
-      return new FakeSocket(url, protocols)
+    vi.fn((url: string) => {
+      return new FakeSocket(url)
     }) as unknown as typeof WebSocket,
   )
 })
@@ -84,12 +58,7 @@ describe("buildConversationSocketUrl", () => {
 
   it("URL-encodes special characters in the conversation id", () => {
     const url = buildConversationSocketUrl("a/b c", "tok")
-    // Forward-slash + space must be encoded
-    // to keep the path a single segment.
-    expect(url).not.toMatch(/\/ws\/conversations\/a\/ b c/)
-    // The encoded form is opaque to the
-    // browser, but the URL must still parse.
-    expect(() => new URL(url)).not.toThrow()
+    expect(url).toContain("/ws/conversations/a%2Fb%20c?")
   })
 })
 
@@ -97,7 +66,7 @@ describe("ConversationSocket", () => {
   it("connects to the right URL on connect()", () => {
     const socket = new ConversationSocket({
       conversationId: "c-1",
-      accessToken: "t-1",
+      getAccessToken: () => "t-1",
     })
     socket.connect()
     expect(FakeSocket.instances).toHaveLength(1)
@@ -108,16 +77,13 @@ describe("ConversationSocket", () => {
   it("sends the user message in the backend envelope shape", () => {
     const socket = new ConversationSocket({
       conversationId: "c-1",
-      accessToken: "t-1",
+      getAccessToken: () => "t-1",
     })
     socket.connect()
-    // FakeSocket is in CONNECTING; the
-    // WebSocketClient queues the message
-    // and drains on `open`.
+    // The socket is still connecting, so the message waits for `open`.
     const ok = socket.sendMessage("What is Cortex?")
     expect(ok).toBe(true)
     const inst = FakeSocket.instances[0]!
-    // Drain the queue by dispatching open.
     inst.dispatch("open", {})
     expect(inst.sent).toHaveLength(1)
     expect(JSON.parse(inst.sent[0]!)).toEqual({
@@ -129,7 +95,7 @@ describe("ConversationSocket", () => {
   it("rejects empty messages", () => {
     const socket = new ConversationSocket({
       conversationId: "c-1",
-      accessToken: "t-1",
+      getAccessToken: () => "t-1",
     })
     socket.connect()
     expect(socket.sendMessage("   ")).toBe(false)
@@ -139,7 +105,7 @@ describe("ConversationSocket", () => {
   it("dispatches parsed events to subscribers", () => {
     const socket = new ConversationSocket({
       conversationId: "c-1",
-      accessToken: "t-1",
+      getAccessToken: () => "t-1",
     })
     socket.connect()
     const seen: unknown[] = []
@@ -160,7 +126,7 @@ describe("ConversationSocket", () => {
   it("ignores malformed frames (no crash)", () => {
     const socket = new ConversationSocket({
       conversationId: "c-1",
-      accessToken: "t-1",
+      getAccessToken: () => "t-1",
     })
     socket.connect()
     const seen: unknown[] = []
@@ -179,7 +145,7 @@ describe("ConversationSocket", () => {
   it("dispatches connection-state transitions", () => {
     const socket = new ConversationSocket({
       conversationId: "c-1",
-      accessToken: "t-1",
+      getAccessToken: () => "t-1",
     })
     socket.connect()
     const states: string[] = []
@@ -193,7 +159,7 @@ describe("ConversationSocket", () => {
   it("disconnect() closes the socket and prevents further sends", () => {
     const socket = new ConversationSocket({
       conversationId: "c-1",
-      accessToken: "t-1",
+      getAccessToken: () => "t-1",
     })
     socket.connect()
     const inst = FakeSocket.instances[0]!

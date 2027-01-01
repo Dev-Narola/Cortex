@@ -1,7 +1,6 @@
 import { redirect } from "next/navigation"
 
-// Cortex has no email delivery: resets are links issued by a workspace
-// owner/admin. /reset-password explains that when opened without a token.
+// Without a token, /reset-password says who can make a reset link.
 export default function ForgotPasswordPage() {
   redirect("/reset-password")
 }

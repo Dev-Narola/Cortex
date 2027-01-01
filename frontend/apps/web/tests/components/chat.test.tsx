@@ -1,38 +1,27 @@
-/**
- * Chat components — F4 Part 1 (Tasks 8-16).
- *
- * Covers:
- *   - MessageBubble: user/assistant/tool styling
- *   - MessageList: empty state + scrollable list
- *   - MessageInput: multi-line, Enter/Shift+Enter,
- *     disabled-empty
- *   - ChatEmptyState: the spec's exact copy
- *   - ChatErrorState: retry button
- *   - ConversationHeader: title + "New" button
- *   - ChatLayout: composes the three rows
- */
+/** The parts of a conversation: list, field, header, and how they fit together. */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { act, render, screen } from "@testing-library/react"
+import { fireEvent, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { ToastProvider, ToastViewport } from "@cortex/ui"
 
-import { ChatEmptyState } from "@/components/chat/ChatEmptyState"
 import { ChatErrorState } from "@/components/chat/ChatErrorState"
 import { ChatLayout } from "@/components/chat/ChatLayout"
 import { ConversationHeader } from "@/components/chat/ConversationHeader"
-import { MessageBubble } from "@/components/chat/MessageBubble"
 import { MessageInput } from "@/components/chat/MessageInput"
 import { MessageList } from "@/components/chat/MessageList"
+import { useDocumentSelectionStore } from "@/components/documents/DocumentSelectionStore"
+import { type ActiveStream, useConversationStreamStore } from "@/hooks/chat/conversationStreamStore"
 import { getApiClient } from "@/lib/auth/api-client"
+import { useAuthStore } from "@/lib/auth/store"
 import type { Message } from "@/types/conversation"
 
 vi.mock("@/lib/auth/api-client", async () => {
   const actual =
     await vi.importActual<typeof import("@/lib/auth/api-client")>("@/lib/auth/api-client")
-  return { ...actual, getApiClient: vi.fn(), resetApiClient: vi.fn() }
+  return { ...actual, getApiClient: vi.fn() }
 })
 
 const getApiClientMock = vi.mocked(getApiClient)
@@ -60,7 +49,6 @@ function makeMessage(overrides: Partial<Message> = {}): Message {
     tokenCount: 0,
     retrievedChunkIds: [],
     modelName: null,
-    agentRunId: null,
     createdAt: "2025-01-01T12:30:00.000Z",
     ...overrides,
   }
@@ -74,116 +62,116 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-// ---------------------------------------------------------------------------
-// MessageBubble
-// ---------------------------------------------------------------------------
+const ANSWERED = [
+  makeMessage({ id: "m-1", role: "user", content: "How often?" }),
+  makeMessage({
+    id: "m-2",
+    role: "assistant",
+    content: "Every 2,000 hours [1]. Nobody knows who did it [2].",
+    citations: [
+      {
+        index: 1,
+        documentId: "d-1",
+        chunkId: "k-1",
+        documentTitle: "Manual.pdf",
+        chunkIndex: 3,
+        score: 0.9,
+        excerpt: "Replace the seal after 2,000 operating hours.",
+      },
+    ],
+  }),
+]
 
-describe("MessageBubble", () => {
-  it("renders a user message with the 'You' label and ember accent", () => {
-    render(
-      <MessageBubble
-        conversationId="c-1"
-        isBusy={false}
-        message={makeMessage({ role: "user", content: "Hi" })}
-      />,
-      { wrapper: makeWrapper() },
-    )
-    expect(screen.getByText("You")).toBeInTheDocument()
-    expect(screen.getByText("Hi")).toBeInTheDocument()
-    const article = screen.getByRole("article")
-    expect(article).toHaveAttribute("data-role", "user")
-  })
-
-  it("renders an assistant message with the 'Assistant' label", () => {
-    render(
-      <MessageBubble
-        conversationId="c-1"
-        isBusy={false}
-        message={makeMessage({
-          role: "assistant",
-          content: "Cortex uses pgvector for semantic retrieval…",
-        })}
-      />,
-      { wrapper: makeWrapper() },
-    )
-    expect(screen.getByText("Cortex")).toBeInTheDocument()
-    expect(screen.getByText(/Cortex uses pgvector for semantic retrieval/i)).toBeInTheDocument()
-    const article = screen.getByRole("article")
-    expect(article).toHaveAttribute("data-role", "assistant")
-  })
-
-  it("renders a tool message with the 'Tool' label + monospace class", () => {
-    render(
-      <MessageBubble
-        conversationId="c-1"
-        isBusy={false}
-        message={makeMessage({
-          role: "tool",
-          content: '{"chunks": [1, 2, 3]}',
-        })}
-      />,
-      { wrapper: makeWrapper() },
-    )
-    expect(screen.getByText("Tool")).toBeInTheDocument()
-    expect(screen.getByText(/chunks/)).toBeInTheDocument()
-    const article = screen.getByRole("article")
-    expect(article).toHaveAttribute("data-role", "tool")
-    expect(article.className).toMatch(/font-mono/)
-  })
-})
-
-// ---------------------------------------------------------------------------
-// MessageList + ChatEmptyState
-// ---------------------------------------------------------------------------
+function list(props: Partial<React.ComponentProps<typeof MessageList>> = {}) {
+  return render(
+    <MessageList
+      messages={ANSWERED}
+      stream={null}
+      conversationId="c-1"
+      isBusy={false}
+      {...props}
+    />,
+    { wrapper: makeWrapper() },
+  )
+}
 
 describe("MessageList", () => {
-  it("renders the empty state when there are no messages", () => {
-    render(<MessageList messages={[]} stream={null} conversationId="c-1" isBusy={false} />, {
-      wrapper: makeWrapper(),
+  it("shows a question, its answer and the sources beside it", () => {
+    list()
+    expect(screen.getByRole("article", { name: "Question" })).toHaveTextContent("How often?")
+    const sources = within(screen.getByRole("complementary", { name: "Sources" }))
+    expect(sources.getByText("Manual.pdf")).toBeInTheDocument()
+    expect(sources.getByText("Passage 4")).toBeInTheDocument()
+    expect(sources.getByText(/after 2,000 operating hours/)).toBeInTheDocument()
+  })
+
+  it("opens a source from its number in the text, and the document from there", async () => {
+    const user = userEvent.setup()
+    list()
+    const source = screen.getByRole("button", { name: /Manual\.pdf.*Passage 4/ })
+    expect(source).toHaveAttribute("aria-expanded", "false")
+    const number = screen.getByRole("button", { name: "Source 1: Manual.pdf" })
+    number.focus()
+    await user.keyboard("{Enter}")
+    expect(number).toHaveAttribute("aria-pressed", "true")
+    expect(source).toHaveAttribute("aria-expanded", "true")
+    await user.click(screen.getByRole("button", { name: "Open document" }))
+    expect(useDocumentSelectionStore.getState().selectedId).toBe("d-1")
+    await user.click(source)
+    expect(source).toHaveAttribute("aria-expanded", "false")
+  })
+
+  it("shows the growing answer, then keeps it until the saved one is there", () => {
+    const stream = {
+      conversationId: "c-1",
+      status: "streaming",
+      content: "",
+      citations: [],
+      assistantMessageId: "m-9",
+      question: "And then?",
+      error: null,
+    } as unknown as ActiveStream
+    const { rerender } = list({ stream })
+    expect(screen.getByText("Looking in your documents…")).toBeInTheDocument()
+    expect(screen.getByText("And then?")).toBeInTheDocument()
+    const again = (s: ActiveStream, messages = ANSWERED) =>
+      rerender(<MessageList messages={messages} stream={s} conversationId="c-1" isBusy={false} />)
+    again({ ...stream, content: "Half an" })
+    expect(screen.getByText("Half an")).toBeInTheDocument()
+    again({ ...stream, status: "completed", content: "All of it" })
+    expect(screen.getByText("All of it")).toBeInTheDocument()
+    const asked = [...ANSWERED, makeMessage({ id: "m-8", role: "user", content: "And then?" })]
+    again({ ...stream, content: "All of it" }, asked)
+    expect(screen.getAllByText("And then?")).toHaveLength(1)
+    again({ ...stream, status: "completed", content: "All of it" }, [
+      ...asked,
+      makeMessage({ id: "m-9", role: "assistant", content: "All of it" }),
+    ])
+    expect(screen.getAllByText("All of it")).toHaveLength(1)
+    expect(screen.getAllByText("And then?")).toHaveLength(1)
+  })
+
+  it("keeps a question that was never saved, and Retry asks that one again", async () => {
+    const store = useConversationStreamStore.getState()
+    store.beginTurn("c-1", "And then?")
+    store.markInterrupted("c-1")
+    useAuthStore.setState({ accessToken: "jwt" })
+    list({ stream: useConversationStreamStore.getState().streams.get("c-1") })
+    expect(screen.getByText("And then?")).toBeInTheDocument()
+    await userEvent.click(screen.getByRole("button", { name: "Retry the interrupted response" }))
+    expect(useConversationStreamStore.getState().streams.get("c-1")).toMatchObject({
+      status: "sending",
+      question: "And then?",
     })
-    expect(screen.getByText(/ask anything about your knowledge base/i)).toBeInTheDocument()
-  })
-
-  it("renders one bubble per message when present", () => {
-    render(
-      <MessageList
-        stream={null}
-        conversationId="c-1"
-        isBusy={false}
-        messages={[
-          makeMessage({ id: "m-1", role: "user", content: "Hi" }),
-          makeMessage({ id: "m-2", role: "assistant", content: "Hello" }),
-        ]}
-      />,
-      { wrapper: makeWrapper() },
-    )
-    expect(screen.getByText("Hi")).toBeInTheDocument()
-    expect(screen.getByText("Hello")).toBeInTheDocument()
-    // No empty state copy.
-    expect(screen.queryByText(/ask anything about your knowledge base/i)).toBeNull()
   })
 })
-
-describe("ChatEmptyState", () => {
-  it("renders the spec's exact copy", () => {
-    render(<ChatEmptyState />)
-    expect(screen.getByText(/ask anything about your knowledge base/i)).toBeInTheDocument()
-    expect(
-      screen.getByText(/Cortex can answer questions using your indexed documents/i),
-    ).toBeInTheDocument()
-  })
-})
-
-// ---------------------------------------------------------------------------
-// MessageInput (Task 12 + 13)
-// ---------------------------------------------------------------------------
 
 describe("MessageInput", () => {
   it("disables the Send button when the value is empty", () => {
     render(<MessageInput value="" onChange={() => {}} onSubmit={() => {}} />, {
       wrapper: makeWrapper(),
     })
-    const send = screen.getByRole("button", { name: /send message/i })
+    const send = screen.getByRole("button", { name: /send question/i })
     expect(send).toBeDisabled()
   })
 
@@ -191,7 +179,7 @@ describe("MessageInput", () => {
     render(<MessageInput value="hello" onChange={() => {}} onSubmit={() => {}} />, {
       wrapper: makeWrapper(),
     })
-    const send = screen.getByRole("button", { name: /send message/i })
+    const send = screen.getByRole("button", { name: /send question/i })
     expect(send).not.toBeDisabled()
   })
 
@@ -201,7 +189,7 @@ describe("MessageInput", () => {
     render(<MessageInput value="hi" onChange={() => {}} onSubmit={onSubmit} />, {
       wrapper: makeWrapper(),
     })
-    const textarea = screen.getByLabelText(/^message$/i)
+    const textarea = screen.getByLabelText(/^your question$/i)
     textarea.focus()
     await user.keyboard("{Enter}")
     expect(onSubmit).toHaveBeenCalledWith("hi")
@@ -213,7 +201,7 @@ describe("MessageInput", () => {
     render(<MessageInput value="hi" onChange={() => {}} onSubmit={onSubmit} />, {
       wrapper: makeWrapper(),
     })
-    const textarea = screen.getByLabelText(/^message$/i)
+    const textarea = screen.getByLabelText(/^your question$/i)
     textarea.focus()
     await user.keyboard("{Shift>}{Enter}{/Shift}")
     expect(onSubmit).not.toHaveBeenCalled()
@@ -225,9 +213,24 @@ describe("MessageInput", () => {
     render(<MessageInput value="   " onChange={() => {}} onSubmit={onSubmit} />, {
       wrapper: makeWrapper(),
     })
-    const textarea = screen.getByLabelText(/^message$/i)
+    const textarea = screen.getByLabelText(/^your question$/i)
     textarea.focus()
     await user.keyboard("{Enter}")
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it("blocks a message over the server's 8,000 characters and says why", () => {
+    const onSubmit = vi.fn()
+    const input = (value: string) => (
+      <MessageInput value={value} onChange={() => {}} onSubmit={onSubmit} />
+    )
+    const { rerender } = render(input("x".repeat(8000)), { wrapper: makeWrapper() })
+    expect(screen.getByRole("button", { name: /send question/i })).toBeEnabled()
+
+    rerender(input("x".repeat(8003)))
+    expect(screen.getByRole("alert")).toHaveTextContent("3 characters too long")
+    expect(screen.getByRole("button", { name: /send question/i })).toBeDisabled()
+    fireEvent.keyDown(screen.getByLabelText(/^your question$/i), { key: "Enter" })
     expect(onSubmit).not.toHaveBeenCalled()
   })
 
@@ -237,30 +240,14 @@ describe("MessageInput", () => {
     render(<MessageInput value="" onChange={onChange} onSubmit={() => {}} />, {
       wrapper: makeWrapper(),
     })
-    const textarea = screen.getByLabelText(/^message$/i)
+    const textarea = screen.getByLabelText(/^your question$/i)
     await user.type(textarea, "h")
     expect(onChange).toHaveBeenCalledWith("h")
   })
-
-  it("renders the placeholder and the keyboard hint", () => {
-    render(<MessageInput value="" onChange={() => {}} onSubmit={() => {}} />, {
-      wrapper: makeWrapper(),
-    })
-    expect(
-      screen.getByPlaceholderText(/ask something about your knowledge base/i),
-    ).toBeInTheDocument()
-    // "Enter to send · Shift+Enter for a new line" (keys are <kbd>s).
-    expect(screen.getByText("Shift+Enter")).toBeInTheDocument()
-    expect(screen.getByText(/for a new line/i)).toBeInTheDocument()
-  })
 })
 
-// ---------------------------------------------------------------------------
-// ChatErrorState (Task 16)
-// ---------------------------------------------------------------------------
-
 describe("ChatErrorState", () => {
-  it("renders the spec's title + a Try again retry button", () => {
+  it("renders the title + a Try again retry button", () => {
     const onRetry = vi.fn()
     render(<ChatErrorState onRetry={onRetry} />)
     expect(screen.getByText(/we couldn't load this conversation/i)).toBeInTheDocument()
@@ -277,10 +264,6 @@ describe("ChatErrorState", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// ConversationHeader (Task 9)
-// ---------------------------------------------------------------------------
-
 describe("ConversationHeader", () => {
   it("renders the title (or 'New conversation' fallback)", () => {
     render(<ConversationHeader title="Architecture" />, {
@@ -294,59 +277,17 @@ describe("ConversationHeader", () => {
     expect(screen.getByRole("heading", { name: /new conversation/i })).toBeInTheDocument()
   })
 
-  it("calls POST /conversations + navigates to /chat/{id} on New", async () => {
-    const post = vi.fn().mockResolvedValue({
-      id: "new-id",
-      tenantId: "t-1",
-      userId: "u-1",
-      title: "New conversation",
-      summary: null,
-      createdAt: "2025-01-01T00:00:00.000Z",
-      updatedAt: "2025-01-01T00:00:00.000Z",
-    })
+  it("New does not create an empty conversation: that happens with the first message", async () => {
+    const post = vi.fn()
     getApiClientMock.mockReturnValue({ post } as never)
-
     const user = userEvent.setup()
     render(<ConversationHeader title={null} />, { wrapper: makeWrapper() })
-    const newBtn = screen.getByRole("button", { name: /start a new conversation/i })
-    await user.click(newBtn)
-    await vi.waitFor(() => {
-      expect(post).toHaveBeenCalledWith("/api/v1/conversations", {
-        title: "New conversation",
-      })
-    })
-    // We deliberately do not assert the
-    // navigation call here — the global
-    // next/navigation mock returns a fresh
-    // router per call, so we'd be checking
-    // a different instance than the
-    // component consumed. The route
-    // destination is verified by reading
-    // the component source (`/chat/{id}`,
-    // not `/app/chat/{id}` — the F4 P2
-    // fix for a pre-existing P1 bug).
+    await user.click(screen.getByRole("button", { name: /start a new conversation/i }))
+    expect(post).not.toHaveBeenCalled()
   })
 })
 
-// ---------------------------------------------------------------------------
-// ChatLayout (Task 8)
-// ---------------------------------------------------------------------------
-
 describe("ChatLayout", () => {
-  it("gives the conversation the full width until a source is opened", async () => {
-    const { citationPanelStore } = await import("@/hooks/chat/citationPanelStore")
-    const { container } = render(<ChatLayout title={null} conversationId="c-1" />, {
-      wrapper: makeWrapper(),
-    })
-    // Regression: the closed panel's slot reserved width on desktop and,
-    // on mobile, covered the whole conversation.
-    expect(container.querySelector("[data-citation-panel-slot]")).toBeNull()
-    act(() => citationPanelStore.open("citation:chunk-1"))
-    expect(container.querySelector("[data-citation-panel-slot]")).not.toBeNull()
-    act(() => citationPanelStore.close())
-    expect(container.querySelector("[data-citation-panel-slot]")).toBeNull()
-  })
-
   it("composes header + empty state + input", () => {
     const onSend = vi.fn()
     render(<ChatLayout title={null} onSend={onSend} conversationId="c-1" />, {
@@ -355,9 +296,9 @@ describe("ChatLayout", () => {
     // Header (heading)
     expect(screen.getByRole("heading", { name: /new conversation/i })).toBeInTheDocument()
     // Empty state
-    expect(screen.getByText(/ask anything about your knowledge base/i)).toBeInTheDocument()
+    expect(screen.getByRole("heading", { name: /what do you want to know/i })).toBeInTheDocument()
     // Input
-    expect(screen.getByLabelText(/^message$/i)).toBeInTheDocument()
+    expect(screen.getByLabelText(/^your question$/i)).toBeInTheDocument()
   })
 
   it("renders bubbles for each message", () => {
@@ -382,7 +323,7 @@ describe("ChatLayout", () => {
     render(<ChatLayout title={null} onSend={onSend} conversationId="c-1" />, {
       wrapper: makeWrapper(),
     })
-    const textarea = screen.getByLabelText(/^message$/i)
+    const textarea = screen.getByLabelText(/^your question$/i)
     await user.type(textarea, "What does Cortex do?")
     textarea.focus()
     await user.keyboard("{Enter}")

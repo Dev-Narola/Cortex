@@ -1,12 +1,9 @@
-/**
- * DashboardView — every card renders backend data, fails per card, and
- * gates owner/admin-only activity. Hooks are mocked at the module boundary.
- */
+/** The start page, with its hooks replaced. */
 
-import { render, screen } from "@testing-library/react"
+import { render, screen, within } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-type Q = { data?: unknown; isLoading?: boolean; isError?: boolean }
+type Q = { data?: unknown; isLoading?: boolean; isLoadingError?: boolean }
 const state: {
   docs: Record<string, Q>
   conversations: Q
@@ -21,9 +18,9 @@ vi.mock("@/hooks/chat", () => ({
   useConversations: () => state.conversations,
   useStartConversation: () => ({ start: vi.fn(), isPending: false }),
 }))
-vi.mock("@/hooks/usage", () => ({ useTenantUsageSummary: () => state.usage }))
+vi.mock("@/hooks/usage", () => ({ useUsageSummary: () => state.usage }))
 vi.mock("@/hooks/audit", () => ({
-  useAuditLog: (p: { enabled: boolean }) => (p.enabled ? state.audit : {}),
+  useAuditLog: (_: unknown, enabled: boolean) => (enabled ? state.audit : {}),
 }))
 vi.mock("@tanstack/react-query", () => ({
   useQuery: () => ({ data: { kind: "healthy", latencyMs: 42, version: null }, isLoading: false }),
@@ -32,10 +29,10 @@ vi.mock("@tanstack/react-query", () => ({
 import { DashboardView } from "@/app/(app)/app/dashboard/DashboardView"
 import { useAuthStore } from "@/lib/auth/store"
 
-function seed(role: "owner" | "member") {
+function seed(role: "owner" | "member" | "viewer") {
   useAuthStore.setState({
     user: { id: "u1", email: "ada@acme.dev", role, tenantId: "t1" },
-    tenant: { id: "t1", slug: "acme", workspace: "Acme Inc" },
+    tenant: { id: "t1", slug: "acme", name: "Acme Inc" },
   })
 }
 
@@ -74,52 +71,56 @@ describe("DashboardView", () => {
     }
     state.audit = {
       data: {
-        items: [{ id: "a1", action: "document.uploaded", created_at: "2026-10-18T09:30:00Z" }],
+        items: [{ id: "a1", action: "document_created", created_at: "2026-10-18T09:30:00Z" }],
       },
     }
   })
   afterEach(() => useAuthStore.getState().clear())
 
-  it("shows backend counts, never placeholders", () => {
+  it("shows the counts of the API, never placeholders", () => {
     seed("owner")
     render(<DashboardView />)
-    expect(screen.getByText("Acme Inc")).toBeInTheDocument()
-    expect(screen.getByText("12")).toBeInTheDocument()
-    expect(screen.getByText("9 indexed and searchable")).toBeInTheDocument()
-    expect(screen.getByText("2")).toBeInTheDocument() // 12 - 9 indexed - 1 failed
-    expect(screen.getByText("1 failed, retry from Documents")).toBeInTheDocument()
-    expect(screen.getByText("1.5K")).toBeInTheDocument()
-    expect(screen.getByText(/\$0\.42 estimated/)).toBeInTheDocument()
+    const facts = within(screen.getByRole("complementary", { name: "Workspace facts" }))
+    expect(facts.getByText("9")).toBeInTheDocument()
+    expect(facts.getByText("of 12 can be searched")).toBeInTheDocument()
+    expect(facts.getByText("2")).toBeInTheDocument() // in progress: 12 - 9 - 1 failed
+    expect(facts.getByRole("link", { name: "1" })).toHaveAttribute("href", "/app/documents")
+    expect(facts.getByText("1.5K")).toBeInTheDocument()
+    expect(facts.getByText("$0.42")).toBeInTheDocument()
+    expect(facts.getByText("Ready, answers in 42 ms")).toBeInTheDocument()
     expect(screen.getByText("Platform guide.md")).toBeInTheDocument()
     expect(screen.getByText("How does hybrid search work?")).toBeInTheDocument()
-    expect(screen.getByText("42 ms")).toBeInTheDocument()
   })
 
   it("marks a failed source as unavailable instead of showing zero", () => {
     seed("owner")
-    state.usage = { isError: true }
+    state.usage = { isLoadingError: true }
     render(<DashboardView />)
-    expect(screen.getAllByText("Unavailable").length).toBeGreaterThanOrEqual(1)
-    expect(screen.queryByText(/estimated/)).not.toBeInTheDocument()
+    expect(screen.getByText("Unavailable")).toBeInTheDocument()
+    expect(screen.queryByText("Estimated cost")).not.toBeInTheDocument()
   })
 
-  it("leads with the upload call-to-action only when the workspace is empty", () => {
+  it("asks for a first document only when there is none", () => {
     seed("member")
     state.docs.all = { data: { items: [], total: 0, limit: 5, offset: 0 } }
     render(<DashboardView />)
     expect(screen.getByRole("heading", { name: "Add your first document" })).toBeInTheDocument()
   })
 
-  it("hides the audit activity panel from members", () => {
+  it("does not offer an upload to a viewer", () => {
+    seed("viewer")
+    state.docs.all = { data: { items: [], total: 0, limit: 5, offset: 0 } }
+    render(<DashboardView />)
+    expect(screen.queryByText(/upload/i)).not.toBeInTheDocument()
+  })
+
+  it("shows recent activity in words, to owners and admins only", () => {
+    seed("owner")
+    const { unmount } = render(<DashboardView />)
+    expect(screen.getByText("Document added")).toBeInTheDocument()
+    unmount()
     seed("member")
     render(<DashboardView />)
     expect(screen.queryByText("Recent activity")).not.toBeInTheDocument()
-    expect(screen.queryByText("document.uploaded")).not.toBeInTheDocument()
-  })
-
-  it("shows recent activity to owners", () => {
-    seed("owner")
-    render(<DashboardView />)
-    expect(screen.getByText("document.uploaded")).toBeInTheDocument()
   })
 })

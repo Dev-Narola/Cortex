@@ -21,7 +21,6 @@ describe("conversation mappers (backend snake_case → app camelCase)", () => {
           token_count: 12,
           retrieved_chunk_ids: ["ch1"],
           model_name: "openai/gpt-oss-20b",
-          agent_run_id: null,
           created_at: "2026-10-18T10:00:00Z",
         },
       ],
@@ -43,7 +42,6 @@ describe("conversation mappers (backend snake_case → app camelCase)", () => {
     })
     expect(m.retrievedChunkIds).toEqual([])
     expect(m.tokenCount).toBe(0)
-    expect(m.agentRunId).toBeNull()
   })
 
   it("numbers saved citations by their position in retrieved_chunk_ids", () => {
@@ -72,9 +70,9 @@ describe("conversation mappers (backend snake_case → app camelCase)", () => {
         },
       ],
     })
-    expect(m.citations?.map((c) => [c.index, c.documentTitle, c.id])).toEqual([
-      [1, "Guide", "citation:chA"],
-      [3, "Notes", "citation:chC"],
+    expect(m.citations?.map((c) => [c.index, c.documentTitle, c.chunkId])).toEqual([
+      [1, "Guide", "chA"],
+      [3, "Notes", "chC"],
     ])
   })
 

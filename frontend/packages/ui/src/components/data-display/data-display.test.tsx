@@ -1,14 +1,9 @@
-/**
- * Data display primitives — Avatar, Badge.
- *
- * F1 Part 4 (Task 37).
- */
-
 import { render, screen } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
 
 import { Avatar } from "./Avatar"
 import { Badge } from "./Badge"
+import { SourceMark } from "./SourceMark"
 
 describe("Avatar", () => {
   it("renders initials from the name when no image is provided", () => {
@@ -65,12 +60,11 @@ describe("Badge", () => {
     )
     expect(screen.getByTestId("b").className).toMatch(/success/)
   })
-  it("applies the size axis", () => {
-    render(
-      <Badge size="lg" data-testid="b">
-        Big
-      </Badge>,
-    )
-    expect(screen.getByTestId("b").className).toMatch(/h-7/)
+})
+
+describe("SourceMark", () => {
+  it("shows its number", () => {
+    render(<SourceMark n={2} />)
+    expect(screen.getByText("2").className).toMatch(/bg-mark/)
   })
 })

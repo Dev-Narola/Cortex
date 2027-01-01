@@ -45,7 +45,7 @@ describe("SidebarNav", () => {
   it("renders the three groups with every live route for admins", () => {
     setRole("admin")
     render(<SidebarNav />, { wrapper: makeWrapper() })
-    for (const g of ["Workspace", "Management", "System"]) {
+    for (const g of ["Workspace", "Access", "Records"]) {
       expect(screen.getByText(g)).toBeInTheDocument()
     }
     for (const name of [
@@ -53,7 +53,7 @@ describe("SidebarNav", () => {
       "Chat",
       "Documents",
       "Search",
-      "Knowledge Graph",
+      "Graph",
       "Agents",
       "Team",
       "API keys",
@@ -64,6 +64,13 @@ describe("SidebarNav", () => {
       expect(screen.getByRole("link", { name: new RegExp(`^${name}$`) })).toBeInTheDocument()
     }
     expect(screen.queryByText(/^soon$/i)).not.toBeInTheDocument()
+  })
+
+  it("hides API keys from viewers, who may not list them", () => {
+    setRole("viewer")
+    render(<SidebarNav />, { wrapper: makeWrapper() })
+    expect(screen.queryByRole("link", { name: "API keys" })).not.toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "MCP" })).toBeInTheDocument()
   })
 
   it("hides owner/admin-only items from members", () => {

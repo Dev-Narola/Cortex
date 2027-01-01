@@ -1,6 +1,4 @@
-/**
- * useClipboard — F4 Part 4 (Tasks 78-80).
- */
+/** useClipboard: copies, reports errors, and goes back to idle. */
 
 import { act, renderHook, waitFor } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"

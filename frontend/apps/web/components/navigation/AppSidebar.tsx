@@ -1,35 +1,4 @@
-/**
- * AppSidebar — the permanent left rail for the authenticated app.
- *
- * **F3 Part 1 (Task 2).** Composes the F1 `Sidebar` primitive
- * with our app-specific nav list (`SidebarNav`), the
- * workspace switcher (`SidebarWorkspace`), and a footer
- * slot (`SidebarFooter` for the user menu).
- *
- * **State machine.**
- *   - `expanded`  — desktop, ≥1024px. `w-64`.
- *   - `collapsed` — desktop, ≥1024px, user toggled. `w-16`.
- *   - `mobile`    — <1024px. Rendered inside a Radix
- *     Dialog (the parent layout owns the toggle + overlay).
- *
- * **Persistence.** The `expanded` ↔ `collapsed` choice
- * persists in `localStorage` under `cortex.sidebar.collapsed`.
- * The mobile state never persists (it's purely viewport-
- * driven).
- *
- * **Keyboard.** Tab moves between items. `Ctrl/Cmd+B`
- * toggles between expanded + collapsed (the standard
- * shadcn/Radix convention). The mobile drawer opens
- * via the Topbar's menu button and traps focus while open.
- *
- * **No routing.** The nav list (Task 2) wires each item
- * to a route via `next/link`'s `asChild` pattern.
- *
- * **Per the spec.** Routes that aren't implemented yet
- * render as `disabled` (greyed out + `Coming Soon` hint
- * in the tooltip) rather than navigating to a half-built
- * page.
- */
+/** The left rail. Ctrl/Cmd+B folds it; the choice is kept in localStorage. */
 
 "use client"
 
@@ -47,11 +16,11 @@ export type AppSidebarState = "expanded" | "collapsed" | "mobile"
 export interface AppSidebarProps {
   /** `mobile` for the drawer variant; `expanded`/`collapsed` for the rail. */
   state: AppSidebarState
-  /** When true, render the close button (drawer mode). */
-  onClose?: () => void
+  /** Called when a link is chosen: the phone drawer closes. */
+  onNavigate?: () => void
 }
 
-export function AppSidebar({ state, onClose }: AppSidebarProps): ReactNode {
+export function AppSidebar({ state, onNavigate }: AppSidebarProps): ReactNode {
   // Persist the user's expanded/collapsed preference.
   // The mobile variant never reads or writes this.
   const [collapsed, setCollapsed] = useState(false)
@@ -89,24 +58,21 @@ export function AppSidebar({ state, onClose }: AppSidebarProps): ReactNode {
 
   return (
     <Sidebar state={resolvedState} aria-label="Primary navigation">
-      {/* Workspace switcher at the top (Task 3). */}
-      <SidebarWorkspace collapsed={resolvedState !== "expanded"} onClose={onClose} />
+      <SidebarWorkspace collapsed={resolvedState === "collapsed"} onNavigate={onNavigate} />
 
-      {/* The nav list. */}
       <div className="flex-1 overflow-y-auto py-3">
-        <SidebarNav collapsed={resolvedState === "collapsed"} />
+        <SidebarNav collapsed={resolvedState === "collapsed"} onNavigate={onNavigate} />
       </div>
 
-      {/* Collapse toggle (only in desktop states). */}
       {state !== "mobile" ? (
-        <div className="border-t border-divider p-3">
+        <div className="p-2.5">
           <TooltipRoot content={collapsed ? "Expand sidebar" : "Collapse sidebar"} side="right">
             <button
               type="button"
               onClick={() => setCollapsed((c) => !c)}
               aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
               aria-pressed={collapsed}
-              className="flex h-8 w-full items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+              className="flex h-8 w-full cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <Icon name={collapsed ? "ChevronsRight" : "ChevronsLeft"} className="h-4 w-4" />
             </button>

@@ -1,37 +1,4 @@
-/**
- * Conversation WebSocket event parser —
- * turns a raw text frame into a typed
- * `ConversationEvent`.
- *
- * **F4 Part 2 (Task 18).** The parser is the
- * single boundary between "the network is
- * sending us arbitrary bytes" and "the rest
- * of the app has a typed event". It mirrors
- * the parser pattern from F3 Part 4
- * (`parseIngestionEvent`) and the backend's
- * V3 envelope contract exactly.
- *
- * **Backend contract.** The V3 server emits
- * the following envelopes (see
- * `src/conversation/interface/websocket/handlers.py`):
- *
- *   - `message_start`    — `{"type": "message_start", "message_id": "…"}`
- *   - `token`            — `{"type": "token", "content": "..."}`
- *   - `citation`         — `{"type": "citation", "citation": {...}}`
- *   - `message_complete` — `{"type": "message_complete", "message_id": "…"}`
- *   - `error`            — `{"type": "error", "code": "...", "message": "..."}`
- *
- * **What it deliberately does NOT do.**
- *   - Throws on invalid input. Every failure
- *     returns `null`; the caller logs + ignores.
- *     A bad frame must NEVER crash the chat.
- *   - Side effects. The parser is pure; the
- *     service / hook layer applies the parsed
- *     event to the stream store.
- *   - Reconnection. That's the
- *     `WebSocketClient`'s job; this parser
- *     just turns text into objects.
- */
+/** Turns a message of the chat socket into a typed event. A message that is not valid gives null. */
 
 import type { ConversationCitation, ConversationEvent } from "@/types/websocket"
 
@@ -43,12 +10,6 @@ function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value)
 }
 
-/**
- * Parse a citation payload. Returns `null` if
- * any required field is missing or wrong type.
- * The backend's `CitationSchema` enforces the
- * same contract server-side.
- */
 function parseCitation(input: unknown): ConversationCitation | null {
   if (!input || typeof input !== "object") return null
   const c = input as Record<string, unknown>
@@ -130,12 +91,6 @@ function parseError(input: unknown): ConversationEvent | null {
   return result
 }
 
-/**
- * Parse a raw WebSocket frame into a typed
- * conversation event. Returns `null` for any
- * malformed input — the caller should
- * `console.warn` and move on (Task 26).
- */
 export function parseConversationEvent(data: string): ConversationEvent | null {
   let raw: unknown
   try {

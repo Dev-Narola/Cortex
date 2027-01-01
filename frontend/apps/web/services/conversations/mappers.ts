@@ -1,10 +1,6 @@
-/**
- * Wire (snake_case, as the backend sends it) → app types (camelCase).
- * Every REST read of a conversation or message goes through these, so
- * components can rely on `updatedAt`, `retrievedChunkIds`, etc. being set.
- */
+/** From the API's snake_case to the app's camelCase, for every conversation and message read over REST. */
 
-import { type Citation, makeCitationId } from "@/types/citation"
+import type { Citation } from "@/types/citation"
 import type { Conversation, Message, MessageRole } from "@/types/conversation"
 
 interface WireCitation {
@@ -24,7 +20,6 @@ interface WireMessage {
   token_count?: number
   retrieved_chunk_ids?: string[]
   model_name?: string | null
-  agent_run_id?: string | null
   citations?: WireCitation[]
   created_at: string
 }
@@ -42,10 +37,9 @@ interface WireConversation {
 
 export function toMessage(m: WireMessage): Message {
   const ids = m.retrieved_chunk_ids ?? []
-  // Number each source by its position in retrieved_chunk_ids, the order the
-  // model cited them in ([1], [2] …), even if some sources were since deleted.
+  // The number in the text is the position in `retrieved_chunk_ids`. Deleted sources are
+  // missing from `citations`, so the position in that list can be wrong.
   const citations: Citation[] = (m.citations ?? []).map((c) => ({
-    id: makeCitationId(c.chunk_id),
     index: ids.indexOf(c.chunk_id) + 1,
     documentId: c.document_id,
     chunkId: c.chunk_id,
@@ -63,7 +57,6 @@ export function toMessage(m: WireMessage): Message {
     retrievedChunkIds: ids,
     citations,
     modelName: m.model_name ?? null,
-    agentRunId: m.agent_run_id ?? null,
     createdAt: m.created_at,
   }
 }

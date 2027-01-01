@@ -1,19 +1,4 @@
-/**
- * UserMenu — the avatar + dropdown for the current user.
- *
- * **F1 Part 3 (Task 27).** Built on the `DropdownMenu`
- * primitive. The trigger is an `Avatar` (image +
- * initials fallback). The content is generic — the
- * caller passes a list of items + a footer slot for
- * "Sign out" / tenant switcher / etc.
- *
- * **Used by.** The topbar (right slot) and the
- * `SidebarFooter`.
- *
- * **No business logic.** The user object (name, email,
- * image URL) is passed via props; F1 doesn't read it
- * from a global store. The call site wires the data.
- */
+/** UserMenu: the avatar + dropdown for the current user. */
 
 "use client"
 
@@ -65,7 +50,7 @@ const UserMenu = forwardRef<HTMLButtonElement, UserMenuProps>(
             type="button"
             aria-label={name ? `Open user menu for ${name}` : "Open user menu"}
             className={cn(
-              "rounded-full ring-offset-background transition-shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+              "cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
               className,
             )}
           >

@@ -1,20 +1,11 @@
-/**
- * GraphSearch — F6 Part 2.
- *
- * The bar is now a controlled input (the
- * explorer owns the query string). Tests pin:
- *   - the input is controlled
- *   - typing fires onQuery on every change
- *   - Escape clears
- *   - the clear button clears + fires onQuery("")
- */
+/** The search field of the graph: controlled, cleared by Escape or the button. */
 
 import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import * as React from "react"
 import { describe, expect, it, vi } from "vitest"
 
-import { GraphSearch } from "@/components/graph"
+import { GraphSearch } from "@/components/graph/graph-search"
 
 describe("GraphSearch", () => {
   it("renders the search input with the right accessible label", () => {

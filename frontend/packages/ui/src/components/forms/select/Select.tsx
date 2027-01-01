@@ -1,31 +1,4 @@
-/**
- * Select — accessible single-select dropdown.
- *
- * **F1 scope (Task 18).** Built on Radix so keyboard
- * navigation (arrow keys, Home/End, type-ahead), scroll
- * handling, and focus management work for free. The
- * styling is Cortex.
- *
- * **Search-ready API.** Each `SelectItem` already carries
- * a `value` + display label. A future search-filter layer
- * (F2+) can wrap the items with a filter input that
- * narrows the visible set; nothing in this component
- * needs to change. The `SelectContent` already supports
- * `max-h-96` and a viewport — long lists scroll.
- *
- * **Generic for all settings surfaces.** Tenant selector,
- * model selector, theme picker, language picker — the
- * component has no domain knowledge. The app passes the
- * option list and the selected value.
- *
- * **Sub-components.** `Select` is the root; `SelectTrigger`
- * is the field; `SelectContent` is the dropdown panel;
- * `SelectItem` is one option; `SelectGroup` /
- * `SelectLabel` are the optional grouping.
- *
- * **Ref forwarding.** The forwarded `ref` lands on the
- * underlying `<button>` (the trigger).
- */
+/** Select: accessible single-select dropdown. */
 
 "use client"
 
@@ -46,7 +19,7 @@ const SelectTrigger = forwardRef<
   <SelectPrimitive.Trigger
     ref={ref}
     className={cn(
-      "flex h-10 w-full items-center justify-between rounded-lg border border-input bg-card px-3 py-2 text-sm transition-colors hover:border-border-strong",
+      "flex h-10 w-full items-center justify-between rounded-md border border-input bg-background px-3 py-2 text-sm transition-colors hover:border-foreground/50 [@media(pointer:coarse)]:h-11",
       "ring-offset-background placeholder:text-muted-foreground",
       "focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2",
       "disabled:cursor-not-allowed disabled:opacity-50",
@@ -100,7 +73,7 @@ const SelectContent = forwardRef<
     <SelectPrimitive.Content
       ref={ref}
       className={cn(
-        "relative z-50 max-h-96 min-w-32 overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-lg",
+        "relative z-50 max-h-96 min-w-32 overflow-hidden rounded-xl border border-border-strong bg-popover text-popover-foreground shadow-lg",
         "data-[state=open]:animate-in data-[state=closed]:animate-out",
         "data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
         position === "popper" && "data-[side=bottom]:translate-y-1 data-[side=top]:-translate-y-1",

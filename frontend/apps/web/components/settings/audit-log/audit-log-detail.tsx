@@ -1,55 +1,13 @@
-/**
- * AuditLogDetail — the side drawer that
- * shows the full payload of a single
- * audit event.
- *
- * **F7 Part 5 (Tasks 13, 14, 18, 19, 34).**
- * Click a row → the drawer slides in from
- * the right (the existing `Drawer` primitive
- * from F1).
- *
- * **What the drawer shows.** Three sections:
- *   1. **Action** — the humanised label +
- *      the raw enum value + the category
- *      badge + the event id.
- *   2. **Actor** — the kind (User / API
- *      key / System) + the relevant UUID
- *      (when present). The UUID is
- *      displayed in JetBrains Mono for
- *      copy-pasting into backend tooling.
- *   3. **Resource** — the humanised type +
- *      the raw id (also in JetBrains Mono).
- *
- * **What the drawer does NOT show.**
- *   - `tenant_id` (the user is already in
- *     their tenant context).
- *   - `ip_address` (per the spec: "Do not
- *     display raw IP address" — this is
- *     sensitive; admin tooling can query
- *     the audit DB directly if needed).
- *   - `metadata` raw. If the backend sends
- *     a metadata blob, the drawer renders
- *     it as a *filtered* subset (no
- *     `password`, `token`, `api_key`,
- *     `secret`, `authorization` fields —
- *     per the F7 Part 5 spec: "Never render
- *     metadata blindly like
- *     JSON.stringify(event.metadata) without
- *     controlling what the backend sends").
- *
- * **Read-only by design.** The drawer has
- * no edit / delete / mutate affordance. The
- * backend audit table is append-only at the
- * repository level; the UI reinforces that
- * by not exposing mutation.
- */
+/** One audit event in full, in a drawer. */
+
 "use client"
 
+import type { ReactNode } from "react"
+
 import {
-  Badge,
-  Card,
-  CardContent,
+  Button,
   Drawer,
+  DrawerBody,
   DrawerClose,
   DrawerContent,
   DrawerDescription,
@@ -57,34 +15,13 @@ import {
   DrawerTitle,
 } from "@cortex/ui"
 
-import {
-  type AuditEvent,
-  actionCategory,
-  actionLabel,
-  categoryLabel,
-  resourceTypeLabel,
-  shortResourceId,
-} from "@/services/audit"
+import { type AuditEvent, actionLabel, resourceTypeLabel } from "@/services/audit"
 
-import { AuditLogActionBadge } from "./audit-log-action-badge"
+import { formatDateTime } from "@/lib/utils/format"
+import { type People, actorOf, thingNameOf } from "./event-names"
 
-interface AuditLogDetailProps {
-  event: AuditEvent | null
-  open: boolean
-  onOpenChange: (open: boolean) => void
-}
-
-/** Metadata keys we never display — even if
- *  the backend's metadata blob includes
- *  them. These are the field names the F7
- *  Part 5 spec calls out as "potentially
- *  sensitive" (tokens, credentials, request
- *  bodies, document content, internal stack
- *  traces, PII). We blacklist a defensive
- *  set; a future "show more" toggle can
- *  reveal them behind an explicit admin
- *  action. */
-const METADATA_REDACT_KEYS: ReadonlySet<string> = new Set([
+/** Never shown, even if the API sent one by mistake. */
+const SECRET_KEYS: ReadonlySet<string> = new Set([
   "password",
   "token",
   "access_token",
@@ -106,170 +43,72 @@ const METADATA_REDACT_KEYS: ReadonlySet<string> = new Set([
   "document_content",
 ])
 
-function safeMetadata(metadata: Record<string, unknown> | undefined): Array<[string, string]> {
-  if (!metadata) return []
-  const out: Array<[string, string]> = []
-  for (const [k, v] of Object.entries(metadata)) {
-    if (METADATA_REDACT_KEYS.has(k.toLowerCase())) continue
-    if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
-      out.push([k, String(v)])
-    } else if (v === null) {
-      out.push([k, "null"])
-    }
-  }
-  return out
+/** The simple values of the metadata; lists and objects are left out. */
+function detailsOf(event: AuditEvent): Array<[string, string]> {
+  return Object.entries(event.metadata ?? {}).flatMap(([key, value]): Array<[string, string]> => {
+    const simple = value === null || ["string", "number", "boolean"].includes(typeof value)
+    return simple && !SECRET_KEYS.has(key.toLowerCase()) ? [[key, String(value ?? "—")]] : []
+  })
 }
 
-export function AuditLogDetail({ event, open, onOpenChange }: AuditLogDetailProps) {
-  if (!event) {
-    return (
-      <Drawer open={open} onOpenChange={onOpenChange}>
-        <DrawerContent side="right" data-testid="audit-log-detail-empty">
-          <DrawerHeader>
-            <DrawerTitle>Audit event</DrawerTitle>
-            <DrawerDescription>No event selected.</DrawerDescription>
-          </DrawerHeader>
-        </DrawerContent>
-      </Drawer>
-    )
-  }
-
-  const kind = event.actor_user_id ? "user" : event.actor_api_key_id ? "api_key" : "system"
-  const meta = safeMetadata(event.metadata)
-  const category = actionCategory(event.action)
-
+export function AuditLogDetail({
+  event,
+  people,
+  onClose,
+}: { event: AuditEvent | null; people: People; onClose: () => void }) {
+  if (!event) return null
+  const actor = actorOf(event, people)
   return (
-    <Drawer open={open} onOpenChange={onOpenChange}>
-      <DrawerContent
-        side="right"
-        className="w-full sm:max-w-md"
-        data-testid={`audit-log-detail-${event.id}`}
-      >
-        <DrawerHeader>
-          <div className="flex items-center justify-between gap-2">
-            <DrawerTitle data-testid={`audit-log-detail-title-${event.id}`}>
-              {actionLabel(event.action)}
-            </DrawerTitle>
-            <DrawerClose
-              className="text-xs text-faint transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              data-testid={`audit-log-detail-close-${event.id}`}
-            >
-              Close
-            </DrawerClose>
+    <Drawer open onOpenChange={(open) => !open && onClose()}>
+      <DrawerContent className="w-full sm:max-w-md" data-testid={`audit-log-detail-${event.id}`}>
+        <DrawerHeader className="flex-row items-start justify-between gap-4 space-y-0">
+          <div className="space-y-1.5">
+            <DrawerTitle>{actionLabel(event.action)}</DrawerTitle>
+            <DrawerDescription>{formatDateTime(event.created_at, "medium")}</DrawerDescription>
           </div>
-          <DrawerDescription>
-            <span className="font-mono text-xs">{event.id}</span>
-          </DrawerDescription>
+          <DrawerClose asChild>
+            <Button variant="ghost" size="sm" className="-mr-3 -mt-1.5">
+              Close
+            </Button>
+          </DrawerClose>
         </DrawerHeader>
-        <div className="flex-1 space-y-4 overflow-y-auto p-4">
-          <Section title="Action">
-            <div className="flex items-center gap-2">
-              <AuditLogActionBadge action={event.action} />
-              <Badge variant="outline" size="sm">
-                {categoryLabel(category)}
-              </Badge>
-            </div>
-            <p className="mt-2 text-sm text-foreground">{actionLabel(event.action)}</p>
-            <p
-              className="font-mono text-xs text-faint"
-              data-testid={`audit-log-detail-action-${event.id}`}
-            >
-              {event.action}
-            </p>
-          </Section>
-          <Section title="Time">
-            <p
-              className="text-sm text-foreground"
-              data-testid={`audit-log-detail-time-${event.id}`}
-            >
-              {formatFullTimestamp(event.created_at)}
-            </p>
-          </Section>
-          <Section title="Actor">
-            <p className="text-sm font-medium text-foreground">
-              {kind === "user" ? "User" : kind === "api_key" ? "API key" : "System"}
-            </p>
-            {event.actor_user_id ? (
-              <p
-                className="mt-1 break-all font-mono text-xs text-faint"
-                data-testid={`audit-log-detail-actor-user-${event.id}`}
-              >
-                {event.actor_user_id}
-              </p>
-            ) : event.actor_api_key_id ? (
-              <p
-                className="mt-1 break-all font-mono text-xs text-faint"
-                data-testid={`audit-log-detail-actor-key-${event.id}`}
-              >
-                {event.actor_api_key_id}
-              </p>
-            ) : (
-              <p className="mt-1 text-xs text-faint">
-                No actor — the action was performed by the system.
-              </p>
-            )}
-          </Section>
-          <Section title="Resource">
-            <p className="text-sm text-foreground">{resourceTypeLabel(event.resource_type)}</p>
-            {event.resource_id ? (
-              <p
-                className="mt-1 break-all font-mono text-xs text-faint"
-                data-testid={`audit-log-detail-resource-${event.id}`}
-              >
-                {event.resource_id}
-              </p>
-            ) : (
-              <p className="mt-1 text-xs text-faint">No resource id.</p>
-            )}
-          </Section>
-          {meta.length > 0 ? (
-            <Section title="Details">
-              <dl className="space-y-1" data-testid={`audit-log-detail-metadata-${event.id}`}>
-                {meta.map(([k, v]) => (
-                  <div key={k} className="flex justify-between gap-2 text-xs">
-                    <dt className="font-mono text-faint">{k}</dt>
-                    <dd className="text-right text-foreground">{v}</dd>
-                  </div>
-                ))}
-              </dl>
-            </Section>
-          ) : null}
-          <p className="rounded-md border border-border bg-muted p-2 text-[11px] text-faint">
-            Audit events are immutable. This view is read-only; you cannot edit or delete the
-            underlying record.
-          </p>
-        </div>
+        <DrawerBody>
+          <dl className="divide-y divide-divider border-t border-foreground">
+            <Row name="Person">
+              {actor.name}
+              <Id>{actor.id}</Id>
+            </Row>
+            <Row name={resourceTypeLabel(event.resource_type)}>
+              {thingNameOf(event, people)}
+              <Id>{event.resource_id}</Id>
+            </Row>
+            {detailsOf(event).map(([key, value]) => (
+              <Row key={key} name={<span className="font-mono text-xs">{key}</span>}>
+                {value}
+              </Row>
+            ))}
+            <Row name="Event">
+              <span className="font-mono text-xs">{event.action}</span>
+              <Id>{event.id}</Id>
+            </Row>
+          </dl>
+        </DrawerBody>
       </DrawerContent>
     </Drawer>
   )
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function Row({ name, children }: { name: ReactNode; children: ReactNode }) {
   return (
-    <Card>
-      <CardContent className="space-y-1 p-3">
-        <h3 className="text-xs font-medium uppercase tracking-wider text-faint">{title}</h3>
-        {children}
-      </CardContent>
-    </Card>
+    <div className="grid grid-cols-[7rem_minmax(0,1fr)] gap-4 py-3 text-sm [overflow-wrap:anywhere]">
+      <dt className="text-muted-foreground">{name}</dt>
+      <dd>{children}</dd>
+    </div>
   )
 }
 
-function formatFullTimestamp(iso: string): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return "—"
-  return d.toLocaleString("en-US", {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  })
+function Id({ children }: { children: string | null }) {
+  return children ? (
+    <span className="block font-mono text-xs text-muted-foreground">{children}</span>
+  ) : null
 }
-
-// Re-export the short-id helper so other
-// audit components can compose it
-// consistently. (Internal — not part of the
-// panel's public API.)
-export { shortResourceId }

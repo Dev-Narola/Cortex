@@ -1,12 +1,3 @@
-/**
- * Drawer — unit tests.
- *
- * F1 Part 3 (Task 23).
- *
- * **Scope.** Render + side axis. The swipe-ready
- * transforms are exercised in e2e (Playwright).
- */
-
 import { render, screen } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
 

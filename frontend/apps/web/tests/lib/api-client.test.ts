@@ -1,13 +1,8 @@
-/**
- * Unit tests for the api-client runtime.
- *
- * Validates: auth header injection, 401 → refresh → retry,
- * error mapping, and query-string encoding.
- */
+/** ApiClient: the token, the refresh after a 401, error messages and query strings. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { ApiClient, ApiError } from "@cortex/api-client"
+import { ApiClient, ApiError, messageFromBody } from "@cortex/api-client"
 
 const originalFetch = globalThis.fetch
 
@@ -83,5 +78,21 @@ describe("ApiClient", () => {
     const secondInit = fetchMock.mock.calls[1]?.[1] as RequestInit
     const headers = secondInit.headers as Record<string, string>
     expect(headers.Authorization).toBe("Bearer new-tok")
+  })
+
+  it("does not refresh on a 401 from the auth routes (that is a wrong password)", async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ message: "Wrong email or password." }), { status: 401 }),
+    )
+    const onUnauthorized = vi.fn()
+    const client = new ApiClient({ baseUrl: "http://api", onUnauthorized })
+    await expect(client.post("/api/v1/auth/login", {})).rejects.toThrow("Wrong email or password.")
+    expect(onUnauthorized).not.toHaveBeenCalled()
+  })
+
+  it("finds the message in each error shape of the backend", () => {
+    expect(messageFromBody({ code: "X", message: "app error" })).toBe("app error")
+    expect(messageFromBody({ detail: "plain detail" })).toBe("plain detail")
+    expect(messageFromBody({ detail: { code: "X", message: "nested" } })).toBe("nested")
   })
 })

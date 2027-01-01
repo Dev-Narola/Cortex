@@ -1,28 +1,6 @@
 /**
- * DocumentDetailDrawer — the right-side slide-over
- * that opens when a document row is selected.
- *
- * **F3 Part 3 (Task 26).** Wires together:
- *   - The F1 `Drawer` primitive (right side, per spec).
- *   - `useDocument(id)` — TanStack Query for the
- *     selected document (`GET /documents/{id}`).
- *   - The header + metadata layout (Task 27).
- *   - The Delete + Reprocess dialogs (Tasks 28/29).
- *
- * **Open / close state.** Lives in
- * `DocumentSelectionProvider` — the drawer reads
- * `selectedId` + `isOpen` and decides whether to
- * mount. Closing the drawer calls `closeDetail()`,
- * which also clears the selection.
- *
- * **Loading + error states.** Renders an
- * `ErrorState` for 404s (the document was deleted
- * from under us) + 5xx, a `Spinner` while the
- * fetch is in flight, and the full layout when
- * the data arrives.
- *
- * **No editing.** The spec calls this out explicitly:
- * "No editing yet." The metadata table is read-only.
+ * The drawer with one document: its state, facts and actions. Mounted once, in the app layout,
+ * so that every page can open it.
  */
 
 "use client"
@@ -35,138 +13,151 @@ import {
   DrawerBody,
   DrawerClose,
   DrawerContent,
-  DrawerDescription,
   DrawerFooter,
   DrawerHeader,
   DrawerTitle,
   ErrorState,
   Icon,
-  Spinner,
+  Skeleton,
   toast,
 } from "@cortex/ui"
 
+import { useCurrentUserRole } from "@/hooks/auth/useCurrentUserRole"
 import { useDocument } from "@/hooks/documents"
+import { type DocumentStatus, isInFlight } from "@/lib/documents/status"
 import { toFrontendError } from "@/lib/http/errors"
-import type { Document } from "@/services/documents"
 
-import { useDocumentSelection } from "../DocumentSelectionProvider"
+import { DocumentIngestionProgress } from "../DocumentIngestionProgress"
+import { useDocumentSelectionStore } from "../DocumentSelectionStore"
+import { DocumentStatusBadge } from "../DocumentStatusBadge"
 import { DeleteDocumentDialog } from "../actions/DeleteDocumentDialog"
 import { ReprocessDocumentDialog } from "../actions/ReprocessDocumentDialog"
-import { DocumentHeader } from "./DocumentHeader"
 import { DocumentMetadata } from "./DocumentMetadata"
 
+function explain(status: DocumentStatus, canEdit: boolean): string {
+  if (status === "indexed") return "Cortex can answer from this document."
+  if (status === "failed") {
+    return canEdit
+      ? "Processing failed. Retry, or delete the document and upload it again."
+      : "Processing failed. Ask a member or an admin to retry."
+  }
+  if (status === "pending" && canEdit) {
+    return "Waiting for its turn. If nothing happens for a while, press Retry."
+  }
+  return "Cortex can answer from this document when processing is finished."
+}
+
+function copyId(id: string) {
+  navigator.clipboard?.writeText(id).then(
+    () => toast({ title: "Document ID copied", description: id, variant: "success" }),
+    () =>
+      toast({
+        title: "Couldn't copy the ID",
+        description: "The browser did not allow it. Select the ID and copy it by hand.",
+        variant: "destructive",
+      }),
+  )
+}
+
 export function DocumentDetailDrawer(): ReactNode {
-  const { selectedId, isOpen, closeDetail } = useDocumentSelection()
-  const { data, isLoading, isError, error, refetch } = useDocument(selectedId)
+  const { selectedId, closeDetail } = useDocumentSelectionStore()
+  const { data, isLoading, isLoadingError, error, refetch } = useDocument(selectedId)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [reprocessOpen, setReprocessOpen] = useState(false)
+  // The API refuses these actions for viewers.
+  const canEdit = useCurrentUserRole() !== "viewer"
+  // A pending document may have been lost before it reached the queue, so it can be retried too.
+  const canRetry = data?.status === "failed" || data?.status === "pending"
+  const busy = !canRetry && data?.status !== "indexed"
 
-  // Re-derive the FrontendError for the ErrorState copy.
-  const fe = isError ? toFrontendError(error) : null
-
-  function onCopyId(doc: Document) {
-    if (typeof navigator === "undefined" || !navigator.clipboard) return
-    navigator.clipboard.writeText(doc.id).then(
-      () =>
-        toast({
-          title: "Document ID copied",
-          description: doc.id,
-          variant: "success",
-        }),
-      () =>
-        toast({
-          title: "Couldn't copy",
-          description: "Clipboard access denied.",
-          variant: "destructive",
-        }),
-    )
-  }
+  const fe = isLoadingError ? toFrontendError(error) : null
+  const notFound = fe?.kind === "not_found"
 
   return (
     <>
       <Drawer
-        open={isOpen && Boolean(selectedId)}
+        open={selectedId !== null}
         onOpenChange={(next) => {
           if (!next) closeDetail()
         }}
       >
-        <DrawerContent
-          side="right"
-          widthClassName="sm:max-w-md"
-          aria-describedby="document-detail-description"
-        >
-          <DrawerHeader>
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0 flex-1">
-                <DrawerTitle>Document details</DrawerTitle>
-                <DrawerDescription id="document-detail-description">
-                  Inspect metadata, reprocess, or delete this document.
-                </DrawerDescription>
-              </div>
-              <DrawerClose
+        <DrawerContent side="right" widthClassName="sm:max-w-md" aria-describedby={undefined}>
+          <DrawerHeader className="flex-row items-start justify-between gap-4 space-y-0">
+            <DrawerTitle className="min-w-0 break-words leading-snug">
+              {data?.title ?? "Document"}
+            </DrawerTitle>
+            <DrawerClose asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="-mr-2 -mt-1.5 shrink-0"
                 aria-label="Close document details"
-                className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
               >
-                <Icon name="X" className="h-4 w-4" />
-              </DrawerClose>
-            </div>
+                <Icon name="X" />
+              </Button>
+            </DrawerClose>
           </DrawerHeader>
 
-          <DrawerBody className="space-y-6">
+          <DrawerBody>
             {isLoading ? (
-              <output className="flex min-h-[200px] items-center justify-center" aria-live="polite">
-                <Spinner size="lg" />
+              <output className="block space-y-4" aria-live="polite">
+                <span className="sr-only">Loading document…</span>
+                <Skeleton size="h-5 w-20" />
+                <Skeleton size="h-4 w-3/4" />
+                <Skeleton size="h-28 w-full" />
               </output>
-            ) : isError ? (
+            ) : fe ? (
               <ErrorState
-                title={
-                  fe?.kind === "not_found" ? "Document not found" : "Couldn't load this document"
-                }
+                title={notFound ? "Document not found" : "Couldn't load this document"}
                 description={
-                  fe?.kind === "not_found"
-                    ? "It may have been deleted from another tab. Returning you to the list."
-                    : (fe?.message ?? "Please try again.")
+                  notFound
+                    ? "It may have been deleted. Close this panel to go back to the list."
+                    : fe.message
                 }
-                code={fe?.status ? String(fe.status) : undefined}
-                onRetry={() => {
-                  void refetch()
-                }}
+                code={fe.status ? String(fe.status) : undefined}
+                onRetry={() => void refetch()}
               />
             ) : data ? (
-              <>
-                <DocumentHeader document={data} />
-                <DocumentMetadata document={data} />
-              </>
+              <div className="space-y-6">
+                <div className="space-y-2 text-sm">
+                  {isInFlight(data.status) ? (
+                    <DocumentIngestionProgress status={data.status} />
+                  ) : (
+                    <DocumentStatusBadge status={data.status} />
+                  )}
+                  <p className="text-muted-foreground">{explain(data.status, canEdit)}</p>
+                </div>
+                <DocumentMetadata
+                  document={data}
+                  idAction={
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="ml-auto shrink-0"
+                      aria-label="Copy ID"
+                      onClick={() => copyId(data.id)}
+                    >
+                      <Icon name="Copy" />
+                    </Button>
+                  }
+                />
+              </div>
             ) : null}
           </DrawerBody>
 
-          {data ? (
-            <DrawerFooter className="flex-wrap">
-              <Button type="button" variant="ghost" onClick={() => onCopyId(data)}>
-                <Icon name="Copy" className="h-3.5 w-3.5" />
-                <span>Copy ID</span>
+          {data && canEdit ? (
+            <DrawerFooter>
+              <Button variant="ghost" onClick={() => setDeleteOpen(true)}>
+                Delete
               </Button>
-              <div className="ml-auto flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setReprocessOpen(true)}
-                  // Backend: /reprocess needs INDEXED, /retry needs FAILED.
-                  disabled={data.status !== "indexed" && data.status !== "failed"}
-                  title={
-                    data.status !== "indexed" && data.status !== "failed"
-                      ? "Available once processing finishes."
-                      : undefined
-                  }
-                >
-                  <Icon name="RotateCw" className="h-3.5 w-3.5" />
-                  <span>{data.status === "failed" ? "Retry" : "Reprocess"}</span>
-                </Button>
-                <Button type="button" variant="destructive" onClick={() => setDeleteOpen(true)}>
-                  <Icon name="Trash" className="h-3.5 w-3.5" />
-                  <span>Delete</span>
-                </Button>
-              </div>
+              <Button
+                variant={data.status === "failed" ? "default" : "outline"}
+                onClick={() => setReprocessOpen(true)}
+                disabled={busy}
+                title={busy ? "Available once processing finishes." : undefined}
+              >
+                {canRetry ? "Retry" : "Reprocess"}
+              </Button>
             </DrawerFooter>
           ) : null}
         </DrawerContent>
@@ -179,18 +170,14 @@ export function DocumentDetailDrawer(): ReactNode {
             onOpenChange={setDeleteOpen}
             documentId={data.id}
             documentTitle={data.title}
-            onDeleted={() => {
-              // Close the drawer so the user returns
-              // to the list.
-              closeDetail()
-            }}
+            onDeleted={closeDetail}
           />
           <ReprocessDocumentDialog
             open={reprocessOpen}
             onOpenChange={setReprocessOpen}
             documentId={data.id}
             documentTitle={data.title}
-            failed={data.status === "failed"}
+            retry={canRetry}
           />
         </>
       ) : null}

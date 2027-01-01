@@ -1,20 +1,4 @@
-/**
- * Logo — the Cortex wordmark.
- *
- * Pure SVG: a charcoal lightning bolt on an orange tile, the same
- * mark as `public/favicon.svg`.
- *
- * **Sizes.** `sm | md | lg | xl` — the same scale as the
- * Avatar. Use `sm` for the sidebar (collapsed), `md` for
- * the topbar, `lg` / `xl` for marketing surfaces.
- *
- * **Theme integration.** The mark is identical in both themes;
- * the wordmark text uses `text-foreground` so it flips with the surface.
- *
- * **No href.** The Logo is just the visual; wrap it in a
- * `next/link` (or a `SidebarItem` / `Breadcrumb` link)
- * at the call site. F1 doesn't ship a routing helper.
- */
+/** Logo: the Cortex wordmark. */
 
 import { type HTMLAttributes, forwardRef } from "react"
 
@@ -44,10 +28,7 @@ const Logo = forwardRef<HTMLSpanElement, LogoProps>(
     return (
       <span
         ref={ref}
-        className={cn(
-          "inline-flex items-center gap-2 font-display font-semibold tracking-tight",
-          className,
-        )}
+        className={cn("inline-flex items-center gap-2 font-semibold tracking-tight", className)}
         {...props}
       >
         <svg
@@ -57,13 +38,11 @@ const Logo = forwardRef<HTMLSpanElement, LogoProps>(
           aria-hidden="true"
           className={cn(dims.mark, "shrink-0")}
         >
-          {/* Lightning bolt on an orange tile: the bolt stays charcoal in
-              both themes so the mark reads the same everywhere. */}
-          <rect width="32" height="32" rx="9" fill="var(--orange-400)" />
+          <rect width="32" height="32" rx="4" fill="var(--mark)" />
           <path
             d="M18.4 5.5 9.6 17.6h6l-1.9 8.9 8.8-12.3h-6l1.9-8.7z"
-            fill="#202020"
-            stroke="#202020"
+            fill="var(--mark-foreground)"
+            stroke="var(--mark-foreground)"
             strokeWidth="1.2"
             strokeLinejoin="round"
           />

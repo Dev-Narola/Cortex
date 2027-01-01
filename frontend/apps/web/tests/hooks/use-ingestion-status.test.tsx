@@ -1,23 +1,4 @@
-/**
- * useIngestionStatus — F3 Part 4 (Task 49).
- *
- * Verifies the end-to-end flow from a WebSocket
- * event to a TanStack Query cache patch:
- *
- *   1. The hook mounts + opens a connection
- *      (the shared singleton is refcounted).
- *   2. A synthetic event arrives on the socket.
- *   3. The matching document in BOTH the list
- *      cache + the detail cache is patched.
- *   4. A stale event is dropped (no patch).
- *   5. Multiple documents update independently.
- *   6. Cleanup: the last consumer unmounting
- *      tears down the socket (Task 46).
- *
- * The test stubs the global `WebSocket` (same
- * pattern as the client + service tests) so the
- * hook can drive the events end-to-end.
- */
+/** useIngestionStatus: socket events update the cached documents; without a socket it polls. */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, renderHook, waitFor } from "@testing-library/react"
@@ -60,7 +41,6 @@ beforeEach(() => {
     "WebSocket",
     vi.fn((url: string) => new FakeSocket(url)) as unknown as typeof WebSocket,
   )
-  // Reset the auth store to a logged-in state.
   useAuthStore.setState({
     accessToken: "tok-1",
     hydrated: true,
@@ -99,7 +79,7 @@ function dispatchEvent(
   sock.dispatch("message", { data: JSON.stringify(payload) })
 }
 
-describe("useIngestionStatus (Task 49)", () => {
+describe("useIngestionStatus", () => {
   it("opens a connection on first mount and exposes the state", async () => {
     const qc = new QueryClient()
     const { result, unmount } = renderHook(() => useIngestionStatus(), {
@@ -110,7 +90,6 @@ describe("useIngestionStatus (Task 49)", () => {
     expect(FakeSocket.instances[0]!.url).toContain("/ws/ingestion")
     expect(FakeSocket.instances[0]!.url).toContain("token=tok-1")
 
-    // Drive the open event.
     act(() => {
       FakeSocket.instances[0]!.dispatch("open", {})
     })
@@ -118,9 +97,17 @@ describe("useIngestionStatus (Task 49)", () => {
     unmount()
   })
 
+  it("loads the documents again when the socket opens, for events it missed", () => {
+    const qc = new QueryClient()
+    const invalidate = vi.spyOn(qc, "invalidateQueries")
+    renderHook(() => useIngestionStatus(), { wrapper: makeWrapper(qc) })
+    expect(invalidate).not.toHaveBeenCalled()
+    act(() => FakeSocket.instances[0]!.dispatch("open", {}))
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["documents"] })
+  })
+
   it("patches the list cache when an event arrives", async () => {
     const qc = new QueryClient()
-    // Seed the list cache.
     qc.setQueryData(["documents", { limit: 50, offset: 0 }], {
       items: [makeDoc({ id: "d-1", status: "pending" })],
       total: 1,
@@ -151,7 +138,7 @@ describe("useIngestionStatus (Task 49)", () => {
     unmount()
   })
 
-  it("patches the detail cache (Tasks 37, 40)", async () => {
+  it("patches the detail cache", async () => {
     const qc = new QueryClient()
     qc.setQueryData(["documents", "d-1"], makeDoc({ status: "pending" }))
 
@@ -203,7 +190,7 @@ describe("useIngestionStatus (Task 49)", () => {
     unmount()
   })
 
-  it("ignores out-of-order events (Task 44)", async () => {
+  it("ignores out-of-order events", async () => {
     const qc = new QueryClient()
     qc.setQueryData(["documents", "d-1"], makeDoc({ status: "pending" }))
 
@@ -214,8 +201,7 @@ describe("useIngestionStatus (Task 49)", () => {
     act(() => {
       FakeSocket.instances[0]!.dispatch("open", {})
     })
-    // Spec example: embedding displayed, then
-    // stale parsing arrives — stay at embedding.
+    // Late events must not move the document back.
     act(() => {
       dispatchEvent(FakeSocket.instances[0]!, {
         type: "ingestion.status",
@@ -244,7 +230,7 @@ describe("useIngestionStatus (Task 49)", () => {
     unmount()
   })
 
-  it("updates multiple documents independently (Task 45)", async () => {
+  it("updates multiple documents independently", async () => {
     const qc = new QueryClient()
     qc.setQueryData(["documents", "A"], makeDoc({ id: "A", status: "pending" }))
     qc.setQueryData(["documents", "B"], makeDoc({ id: "B", status: "pending" }))
@@ -286,7 +272,7 @@ describe("useIngestionStatus (Task 49)", () => {
     unmount()
   })
 
-  it("ignores malformed events (Task 48)", async () => {
+  it("ignores malformed events", async () => {
     const qc = new QueryClient()
     qc.setQueryData(["documents", "d-1"], makeDoc({ status: "pending" }))
 
@@ -311,13 +297,12 @@ describe("useIngestionStatus (Task 49)", () => {
         }),
       })
     })
-    // The document is unchanged.
     const data = qc.getQueryData<Document>(["documents", "d-1"])
     expect(data?.status).toBe("pending")
     unmount()
   })
 
-  it("tears down the socket when the last consumer unmounts (Task 46)", async () => {
+  it("tears down the socket when the last consumer unmounts", async () => {
     const qc = new QueryClient()
     const first = renderHook(() => useIngestionStatus(), {
       wrapper: makeWrapper(qc),
@@ -327,18 +312,12 @@ describe("useIngestionStatus (Task 49)", () => {
     const second = renderHook(() => useIngestionStatus(), {
       wrapper: makeWrapper(qc),
     })
-    // Still one shared connection.
     expect(FakeSocket.instances).toHaveLength(1)
-    // Unmount the first consumer; the second
-    // still holds a ref.
+    // The second mount still uses the socket.
     first.unmount()
-    // Still one connection.
     expect(FakeSocket.instances).toHaveLength(1)
     expect(initialSocket.closed).toBe(false)
-    // Unmount the second.
     second.unmount()
-    // The socket is closed (FakeSocket.close()
-    // dispatches a close event synchronously).
     expect(initialSocket.closed).toBe(true)
   })
 
@@ -353,37 +332,9 @@ describe("useIngestionStatus (Task 49)", () => {
     unmount()
   })
 
-  // -------------------------------------------------------------------
-  // V11.5 — polling fallback behaviour
-  // -------------------------------------------------------------------
-  // The hook watches the documents list cache
-  // for in-flight rows and, when the WebSocket
-  // is down, invalidates the list query on a
-  // 5s cadence so the UI keeps moving toward
-  // the terminal state. These tests pin:
-  //   1. With WS closed + no in-flight docs:
-  //      state is ``closed`` (not polling).
-  //   2. With WS closed + in-flight docs:
-  //      state is ``polling`` + list query is
-  //      invalidated on the cadence.
-  //   3. Once in-flight docs reach a terminal
-  //      state, polling stops and the state
-  //      returns to ``closed``.
-  //   4. When the WS is open, polling does not
-  //      run even if in-flight docs exist
-  //      (WS is the source of truth).
-  //   5. Without an access token, no polling
-  //      runs.
-  //
-  // **No fake timers.** ``vi.useFakeTimers()``
-  // breaks the real-clock polling that
-  // ``@testing-library/react``'s ``waitFor``
-  // uses internally, so we drive the cadence
-  // forward with real ``setTimeout`` calls.
-
-  it("V11.5 — reports 'polling' when WS is closed and in-flight docs exist", async () => {
+  // `waitFor` hangs with Vitest's fake timers, so these tests use the real clock.
+  it("reports 'polling' when WS is closed and in-flight docs exist", async () => {
     const qc = new QueryClient()
-    // Seed a list with one in-flight doc.
     qc.setQueryData(["documents", { limit: 50, offset: 0 }], {
       items: [makeDoc({ id: "d-1", status: "pending" })],
       total: 1,
@@ -394,20 +345,16 @@ describe("useIngestionStatus (Task 49)", () => {
     const { result, unmount } = renderHook(() => useIngestionStatus(), {
       wrapper: makeWrapper(qc),
     })
-    // Drive the WS into the closed state.
     await waitFor(() => expect(FakeSocket.instances).toHaveLength(1))
     act(() => {
       FakeSocket.instances[0]!.dispatch("open", {})
       FakeSocket.instances[0]!.dispatch("close", { code: 1006 })
     })
-    // The hook should fall back to polling now
-    // because the WS is down + we have an
-    // in-flight doc.
     await waitFor(() => expect(result.current.connectionState).toBe("polling"))
     unmount()
   })
 
-  it("V11.5 — invalidates the documents list on a 5s cadence while polling", async () => {
+  it("invalidates the documents list on a 5s cadence while polling", async () => {
     const qc = new QueryClient()
     qc.setQueryData(["documents", { limit: 50, offset: 0 }], {
       items: [makeDoc({ id: "d-1", status: "pending" })],
@@ -415,10 +362,8 @@ describe("useIngestionStatus (Task 49)", () => {
       limit: 50,
       offset: 0,
     })
-    // Spy on the invalidation call.
     const invalidateSpy = vi.spyOn(qc, "invalidateQueries")
-    // Spy on setInterval so the test can pin the
-    // exact cadence without actually waiting 5s.
+    // Look for the 5-second timer instead of waiting for it.
     const setIntervalSpy = vi.spyOn(globalThis, "setInterval")
 
     const { result, unmount } = renderHook(() => useIngestionStatus(), {
@@ -430,16 +375,9 @@ describe("useIngestionStatus (Task 49)", () => {
       FakeSocket.instances[0]!.dispatch("close", { code: 1006 })
     })
     await waitFor(() => expect(result.current.connectionState).toBe("polling"))
-    // The polling interval must be set up with
-    // the documented cadence (5_000ms). We don't
-    // actually wait for the timer to fire — that
-    // would add 5s to every CI run; the spy pin
-    // is the contract.
     const intervalCall = setIntervalSpy.mock.calls.find((c) => c[1] === 5_000)
     expect(intervalCall).toBeDefined()
-    // And the immediate refetch landed as soon
-    // as polling started (one invalidate per
-    // hook, before the interval is even armed).
+    // The first refetch does not wait for the timer.
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: ["documents"],
     })
@@ -447,7 +385,7 @@ describe("useIngestionStatus (Task 49)", () => {
     unmount()
   })
 
-  it("V11.5 — stops polling when all in-flight docs reach a terminal state", async () => {
+  it("stops polling when all in-flight docs reach a terminal state", async () => {
     const qc = new QueryClient()
     qc.setQueryData(["documents", { limit: 50, offset: 0 }], {
       items: [makeDoc({ id: "d-1", status: "pending" })],
@@ -466,9 +404,6 @@ describe("useIngestionStatus (Task 49)", () => {
     })
     await waitFor(() => expect(result.current.connectionState).toBe("polling"))
 
-    // Simulate the doc reaching ``indexed``
-    // via a cache update (the same way the
-    // list refetch would land).
     act(() => {
       qc.setQueryData(["documents", { limit: 50, offset: 0 }], {
         items: [makeDoc({ id: "d-1", status: "indexed" })],
@@ -477,14 +412,11 @@ describe("useIngestionStatus (Task 49)", () => {
         offset: 0,
       })
     })
-    // The hook should drop back to ``closed``
-    // because there are no in-flight docs
-    // anymore.
     await waitFor(() => expect(result.current.connectionState).toBe("closed"))
     unmount()
   })
 
-  it("V11.5 — does not poll when the WebSocket is open", async () => {
+  it("does not poll when the WebSocket is open", async () => {
     const qc = new QueryClient()
     qc.setQueryData(["documents", { limit: 50, offset: 0 }], {
       items: [makeDoc({ id: "d-1", status: "pending" })],
@@ -502,16 +434,15 @@ describe("useIngestionStatus (Task 49)", () => {
       FakeSocket.instances[0]!.dispatch("open", {})
     })
     await waitFor(() => expect(result.current.connectionState).toBe("open"))
-    // No polling happened.
-    expect(invalidateSpy).not.toHaveBeenCalled()
-    // Give the cadence room to run — it must
-    // not start polling.
+    // The one load when the socket opens.
+    invalidateSpy.mockClear()
+    // Leave time for a wrong refetch.
     await new Promise((r) => setTimeout(r, 200))
     expect(invalidateSpy).not.toHaveBeenCalled()
     unmount()
   })
 
-  it("V11.5 — does not poll without an access token", async () => {
+  it("does not poll without an access token", async () => {
     useAuthStore.setState({ accessToken: null })
     const qc = new QueryClient()
     qc.setQueryData(["documents", { limit: 50, offset: 0 }], {

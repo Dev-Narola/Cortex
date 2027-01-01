@@ -1,10 +1,4 @@
-/**
- * UserMenu — avatar + dropdown in the topbar.
- *
- * Header: name (derived from the email), email, workspace and role, all from
- * the session. Items link only to pages that exist; Log out clears the
- * session and returns to /login.
- */
+/** The avatar menu: who is signed in, shortcuts, and log out. */
 
 "use client"
 
@@ -34,14 +28,19 @@ export function UserMenu() {
 
   const email = user?.email ?? undefined
   const name = displayName(email)
-  const workspace = tenant?.workspace ?? tenant?.slug
+  const workspace = tenant?.name
 
   const items: UserMenuItem[] = [
-    {
-      iconLeft: <Icon name="KeyRound" className="h-4 w-4" />,
-      onSelect: () => router.push("/app/settings/api-keys" as never),
-      children: "API keys",
-    },
+    // The API refuses API keys to viewers.
+    ...(user?.role === "viewer"
+      ? []
+      : [
+          {
+            iconLeft: <Icon name="KeyRound" className="h-4 w-4" />,
+            onSelect: () => router.push("/app/settings/api-keys" as never),
+            children: "API keys",
+          },
+        ]),
     {
       iconLeft: <Icon name="ChartColumn" className="h-4 w-4" />,
       onSelect: () => router.push("/app/settings/usage" as never),
@@ -50,9 +49,10 @@ export function UserMenu() {
     {
       iconLeft: <Icon name="LogOut" className="h-4 w-4" />,
       tone: "destructive",
-      onSelect: async () => {
-        await logout()
-        router.push("/login" as never)
+      onSelect: () => {
+        logout()
+        // A full page load drops the query cache, so the next user cannot see this data.
+        window.location.assign("/login")
       },
       children: "Log out",
     },

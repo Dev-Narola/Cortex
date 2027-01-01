@@ -1,22 +1,4 @@
-/**
- * Breadcrumb — the path indicator above a page title.
- *
- * **F1 Part 3 (Task 28).** Renders an ordered list of
- * links separated by a chevron. The last item is
- * rendered as plain text (the "current page" state).
- *
- * **Slots.**
- *   - `items` — `{ label, href?, icon? }[]` array.
- *     Items without an `href` render as the current page.
- *   - `separator` — custom separator (defaults to a
- *     `ChevronRight` lucide icon).
- *
- * **Collapsing.** When `maxItems` is set, the breadcrumb
- * truncates middle items to a "…" ellipsis. The first
- * and last items are always shown.
- *
- * **Used by.** Graph, Settings, Admin, Documents.
- */
+/** Breadcrumb: the path indicator above a page title. */
 
 import { ChevronRight, MoreHorizontal } from "lucide-react"
 import { type HTMLAttributes, type ReactNode, forwardRef } from "react"

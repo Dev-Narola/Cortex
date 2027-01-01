@@ -1,26 +1,4 @@
-/**
- * Icon — single entry point for every icon in the app.
- *
- * **F1 scope (Task 9).** Wraps `lucide-react` with the design
- * system's defaults (1.75 px stroke, currentColor for theme
- * inheritance) and the four canonical sizes (xs/sm/md/lg).
- *
- * **Why a wrapper?** Three reasons:
- *   1. **Single point of truth.** A future redesign changes
- *      `strokeWidth` here once, not in 200 files.
- *   2. **Accessibility by default.** `<Icon>` always sets
- *      `aria-hidden` when the icon is decorative (the common
- *      case). For meaningful icons, set `label="..."` and the
- *      component switches to `role="img"` + `aria-label`.
- *   3. **Type safety.** The `name` prop is a literal union of
- *      every icon we use; a typo at the call site fails
- *      `tsc`, not at runtime in production.
- *
- * **Usage:**
- *   <Icon name="Check" />                         // decorative, default md
- *   <Icon name="Trash" size="sm" tone="destructive" />
- *   <Icon name="Info" label="More information" />  // announces to AT
- */
+/** Icon: single entry point for every icon in the app. */
 
 import { type IconNode, type LucideIcon, icons } from "lucide-react"
 import { type SVGProps, forwardRef } from "react"
@@ -39,9 +17,9 @@ const ICON_STROKE = 1.75
 
 const ICON_TONES = {
   default: "text-foreground",
+  current: "text-current",
   muted: "text-muted-foreground",
-  inverse: "text-foreground",
-  accent: "text-ember-600",
+  accent: "text-brand-ink",
   success: "text-success",
   warning: "text-warning",
   destructive: "text-destructive",

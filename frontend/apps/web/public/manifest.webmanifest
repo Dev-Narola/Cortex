@@ -1,11 +1,11 @@
 {
   "name": "Cortex",
   "short_name": "Cortex",
-  "description": "Multi-tenant AI Knowledge & Agent Platform",
+  "description": "Answers from your documents, with the passages they come from.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#f3f3f0",
-  "theme_color": "#ff914d",
+  "background_color": "#ffffff",
+  "theme_color": "#1d45c4",
   "icons": [
     {
       "src": "/favicon.svg",

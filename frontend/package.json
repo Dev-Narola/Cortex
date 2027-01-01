@@ -2,7 +2,7 @@
   "name": "cortex-frontend",
   "version": "1.0.0",
   "private": true,
-  "description": "Cortex frontend monorepo (pnpm workspace) — F0 foundation",
+  "description": "Cortex frontend monorepo (pnpm workspace)",
   "packageManager": "pnpm@10.30.3",
   "engines": {
     "node": ">=20.0.0",
@@ -18,12 +18,10 @@
     "lint:fix": "biome check --write .",
     "format": "biome format --write .",
     "typecheck": "pnpm -r typecheck",
-    "codegen": "pnpm --filter @cortex/api-client generate",
     "clean": "pnpm -r exec rm -rf .next dist node_modules/.cache"
   },
   "devDependencies": {
     "@biomejs/biome": "1.9.4",
-    "@radix-ui/react-switch": "1.1.1",
     "@testing-library/jest-dom": "6.6.3",
     "@testing-library/user-event": "14.6.1",
     "typescript": "5.6.3",

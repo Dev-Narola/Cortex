@@ -1,18 +1,3 @@
-/**
- * Cards — barrel for the Card surface + compound parts.
- *
- * Re-exported by `@cortex/ui`; never imported directly by app code.
- *
- * **F1 Part 3 (Task 21).** Compound API: pair `<Card>` with
- * `<CardHeader>`, `<CardTitle>`, `<CardDescription>`,
- * `<CardContent>`, and `<CardFooter>` to compose any card layout
- * used by Dashboard, Documents, Agents, Search Results, Settings,
- * and Billing.
- *
- * **Never** create a one-off specialised card in a feature folder —
- * extend the `card.variants.ts` config instead.
- */
-
 export { Card, type CardProps } from "./Card"
 export {
   cardVariants,

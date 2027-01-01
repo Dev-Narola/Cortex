@@ -1,327 +1,200 @@
-/**
- * GraphNodeDetail — right-side entity card.
- *
- * **F6 Part 2 + Part 3.** Replaces the Part 1
- * shell with the full entity detail experience:
- *   - Entity name + type (badge)
- *   - Description (if the extractor set one)
- *   - Canonical-id display (the merge primitive)
- *   - Confidence on the outgoing relations
- *   - "View source document" action when
- *     ``source_chunk_id`` is present
- *   - Relations list with type + confidence
- *   - Failure-handling: entity failure vs
- *     relations failure vs neighbours failure
- *     are surfaced separately (Task 19)
- *
- * **Reuses the document drawer (Task 21).** The
- * "View source document" action uses
- * ``documentSelectionStore.openDetail(id)`` —
- * the same imperative handle the F4 chat
- * citation panel uses. The (app) layout mounts
- * the drawer once globally; this action opens
- * it for the source document without
- * duplicating the document detail UI.
- *
- * **Loading + error surfaces.** The card shows
- * a local "Loading relations…" while the
- * relations query is in flight (Task 18 — the
- * entity itself is already loaded). The error
- * states are split: a relations failure shows
- * "Entity loaded / Relations unavailable +
- * Retry", not a generic "error" (Task 19).
- */
+/** The selected entity: name, type, description, and its relations as sentences. */
 
 "use client"
 
-import { useEffect, useRef } from "react"
+import { type ReactNode, useEffect, useRef } from "react"
 
-import { Button, Icon, type IconName } from "@cortex/ui"
+import { Button, ErrorState, Icon, Skeleton } from "@cortex/ui"
 
-import { documentSelectionStore } from "@/components/documents/DocumentSelectionStore"
+import { toFrontendError } from "@/lib/http/errors"
 import type { KGEntity, KGRelationship } from "@/types/kg"
 
+import { TypeDot } from "./graph-legend"
+import { relationWords } from "./relation-words"
+
 export interface GraphNodeDetailProps {
-  /** The selected entity, fetched from the
-   *  real backend. The panel is hidden when
-   *  this is null. */
+  /** Null while it loads, and when it failed to load. */
   entity: KGEntity | null
-  /** The relations touching the entity. Empty
-   *  is a legitimate state (Task 20). */
+  /** Why the entity did not load. */
+  error?: unknown
+  onRetry?: () => void
   relations: KGRelationship[]
-  onClose: () => void
-  /** True while the relations / neighbours
-   *  queries are still in flight (after the
-   *  entity itself has loaded). */
-  loading?: boolean
-  /** True when the entity query itself failed. */
-  entityError?: boolean
-  /** True when the relations query failed. */
+  relationsLoading?: boolean
   relationsError?: boolean
-  /** True when the neighbours query failed.
-   *  (We don't surface this directly today —
-   *  it's preserved for the future "show
-   *  neighbours" affordance.) */
-  neighborsError?: boolean
-  onRetryEntity?: () => void
   onRetryRelations?: () => void
-}
-
-/**
- * Map an entity-type string to a Lucide icon.
- * The mapping is intentionally narrow today;
- * a future V9 item can read the taxonomy from
- * the API or a config file.
- */
-function iconForType(type: string): IconName {
-  switch (type) {
-    case "person":
-      return "Users"
-    case "organization":
-      return "Building2"
-    case "technology":
-      return "Cpu"
-    case "concept":
-      return "Brain"
-    case "date":
-      return "Calendar"
-    case "location":
-      return "MapPin"
-    case "document":
-      return "FileText"
-    default:
-      return "Hexagon"
-  }
-}
-
-/**
- * Format a confidence score as a percentage.
- * The backend stores ``0..1``; the UI shows
- * ``0..100%`` rounded to one decimal.
- */
-function formatConfidence(c: number): string {
-  if (!Number.isFinite(c)) return "—"
-  return `${(c * 100).toFixed(1)}%`
+  /** Names of the entities at the other end of the relations. */
+  nameById: ReadonlyMap<string, string>
+  /** Puts a connected entity in the middle. */
+  onSelect: (id: string) => void
+  onClose: () => void
 }
 
 export function GraphNodeDetail({
   entity,
+  error,
+  onRetry,
   relations,
-  onClose,
-  loading,
-  entityError,
+  relationsLoading,
   relationsError,
-  onRetryEntity,
   onRetryRelations,
-}: GraphNodeDetailProps) {
-  const closeButtonRef = useRef<HTMLButtonElement>(null)
-  useEffect(() => {
-    if (entity && closeButtonRef.current) {
-      closeButtonRef.current.focus()
-    }
-  }, [entity])
+  nameById,
+  onSelect,
+  onClose,
+}: GraphNodeDetailProps): ReactNode {
+  const closeButton = useRef<HTMLButtonElement>(null)
+  useEffect(() => closeButton.current?.focus(), [])
 
   useEffect(() => {
-    if (!entity) return
     function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") onClose()
+      // The search field uses Escape itself, to clear its text.
+      if (e.key === "Escape" && !e.defaultPrevented) onClose()
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [entity, onClose])
-
-  if (!entity) return null
-
-  const IconForType = iconForType(entity.entity_type)
-  const isCanonicalDuplicate = Boolean(entity.canonical_id)
-
-  // The source-chunk id is preserved on the
-  // entity + on every relation. Today the
-  // backend doesn't expose the document_id
-  // (the chunk FK is the only signal). The
-  // detail panel shows the chunk id + a
-  // "View source" affordance; the actual
-  // navigation is a future V9 item that
-  // resolves chunk → document.
-  const entitySourceChunkId = entity.source_chunk_id
+  }, [onClose])
 
   return (
     <aside
-      aria-labelledby="graph-node-detail-title"
+      aria-label="Selected entity"
       data-testid="graph-node-detail"
-      className="glass-strong pointer-events-auto w-full max-w-sm rounded-2xl p-4 text-foreground shadow-xl"
+      className="max-h-[55%] shrink-0 overflow-y-auto border-t border-foreground bg-background px-4 py-4 sm:px-6 lg:max-h-none lg:w-80 lg:border-l lg:border-t-0 lg:border-border"
     >
-      <header className="mb-3 flex items-start justify-between gap-3">
-        <div className="flex items-start gap-3 min-w-0">
-          <div
-            aria-hidden
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-soft text-brand-ink"
-          >
-            <Icon name={IconForType} size="md" tone="accent" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <h2
-              id="graph-node-detail-title"
-              className="font-display text-base font-semibold leading-tight tracking-tight text-foreground"
-              data-testid="graph-node-detail-name"
-            >
-              {entity.name}
-            </h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              <span
-                className="inline-block rounded bg-muted px-1.5 py-0.5 text-[10px] uppercase tracking-wider"
-                data-testid="graph-node-detail-type"
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          {entity ? (
+            <>
+              <h2
+                className="break-words text-lg font-semibold leading-snug"
+                data-testid="graph-node-detail-name"
               >
-                {entity.entity_type}
-              </span>
-            </p>
-          </div>
+                {entity.name}
+              </h2>
+              <p className="mt-1 flex items-center gap-2 text-sm text-muted-foreground">
+                <TypeDot type={entity.entity_type} />
+                <span className="first-letter:uppercase" data-testid="graph-node-detail-type">
+                  {entity.entity_type}
+                </span>
+              </p>
+            </>
+          ) : error ? null : (
+            <output className="block space-y-3 pt-1" aria-live="polite">
+              <span className="sr-only">Loading entity…</span>
+              <Skeleton size="h-5 w-40" />
+              <Skeleton size="h-3 w-24" />
+            </output>
+          )}
         </div>
         <Button
-          ref={closeButtonRef}
-          type="button"
+          ref={closeButton}
           variant="ghost"
-          size="sm"
+          size="icon"
           onClick={onClose}
           aria-label="Close node detail"
-          className="text-muted-foreground hover:bg-muted hover:text-foreground"
+          className="-mr-2 -mt-1 shrink-0"
         >
-          <Icon name="X" size="sm" />
+          <Icon name="X" tone="current" />
         </Button>
-      </header>
+      </div>
 
-      {entityError ? (
-        <div
-          role="alert"
-          className="mb-3 rounded-md border border-destructive/40 bg-destructive/10 p-2 text-xs text-destructive"
-        >
-          We couldn&apos;t load this entity.
-          {onRetryEntity ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={onRetryEntity}
-              className="ml-2 text-destructive"
-            >
-              Retry
-            </Button>
-          ) : null}
-        </div>
+      {!entity && error ? (
+        <ErrorState
+          title="Couldn't load this entity"
+          description={toFrontendError(error).message}
+          onRetry={onRetry}
+        />
       ) : null}
 
-      {entity.description ? (
-        <p
-          className="mb-3 text-sm text-muted-foreground"
-          data-testid="graph-node-detail-description"
-        >
+      {entity?.description ? (
+        <p className="mt-3 text-sm" data-testid="graph-node-detail-description">
           {entity.description}
         </p>
       ) : null}
 
-      <dl className="space-y-2 text-xs">
-        <div>
-          <dt className="font-medium uppercase tracking-wider text-faint">ID</dt>
-          <dd
-            className="mt-1 break-all font-mono text-[11px] text-muted-foreground"
-            data-testid="graph-node-detail-id"
-          >
-            {entity.id}
-          </dd>
-        </div>
-
-        {isCanonicalDuplicate ? (
-          <div>
-            <dt className="font-medium uppercase tracking-wider text-faint">Canonical of</dt>
-            <dd
-              className="mt-1 break-all font-mono text-[11px] text-muted-foreground"
-              data-testid="graph-node-detail-canonical"
-            >
-              {entity.canonical_id}
-            </dd>
-          </div>
-        ) : null}
-
-        {entitySourceChunkId ? (
-          <div>
-            <dt className="font-medium uppercase tracking-wider text-faint">Source chunk</dt>
-            <dd
-              className="mt-1 break-all font-mono text-[11px] text-muted-foreground"
-              data-testid="graph-node-detail-source-chunk"
-            >
-              {entitySourceChunkId}
-            </dd>
-            <p className="mt-1 text-[10px] text-faint">
-              The source document is the chunk this entity was extracted from.
-            </p>
-          </div>
-        ) : null}
-      </dl>
-
-      <div className="mt-4 border-t border-border pt-3">
-        <div className="mb-2 flex items-center justify-between">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-            Relations
-          </h3>
-          {loading ? <span className="text-[10px] text-faint">Loading…</span> : null}
-        </div>
-
-        {relationsError ? (
-          <div
-            role="alert"
-            className="rounded-md border border-destructive/40 bg-destructive/10 p-2 text-xs text-destructive"
-          >
-            Relations unavailable.
-            {onRetryRelations ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={onRetryRelations}
-                className="ml-2 text-destructive"
-              >
+      {entity ? (
+        <div className="mt-6 border-t border-foreground pt-3 text-sm">
+          <h3 className="text-[0.9375rem] font-semibold">Relations</h3>
+          {relationsError ? (
+            <div role="alert" className="mt-2 flex items-center justify-between gap-3">
+              <p className="text-muted-foreground">Couldn&apos;t load the relations.</p>
+              <Button variant="outline" size="sm" onClick={onRetryRelations}>
                 Retry
               </Button>
-            ) : null}
-          </div>
-        ) : null}
-
-        {!relationsError && !loading && relations.length === 0 ? (
-          <p className="text-xs text-faint">No connected relationships found.</p>
-        ) : null}
-
-        {!relationsError && relations.length > 0 ? (
-          <ul className="space-y-1.5">
-            {relations.map((rel) => (
-              <li
-                key={rel.id}
-                className="rounded-md border border-border bg-muted p-2 text-xs"
-                data-testid={`graph-relation-${rel.id}`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-medium text-foreground">{rel.relationship_type}</span>
-                  <span className="text-[10px] text-faint">{formatConfidence(rel.confidence)}</span>
-                </div>
-                <p className="mt-0.5 truncate text-[10px] text-faint">
-                  {rel.source_entity_id === entity.id ? "→" : "←"}{" "}
-                  {rel.source_entity_id === entity.id ? rel.target_entity_id : rel.source_entity_id}
-                </p>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-      </div>
+            </div>
+          ) : relationsLoading ? (
+            <output className="mt-3 block space-y-3" aria-live="polite">
+              <span className="sr-only">Loading relations…</span>
+              <Skeleton size="h-4 w-full" />
+              <Skeleton size="h-4 w-5/6" />
+              <Skeleton size="h-4 w-11/12" />
+            </output>
+          ) : relations.length === 0 ? (
+            <p className="mt-2 text-muted-foreground">It is not connected to another entity.</p>
+          ) : (
+            <ul className="mt-1 divide-y divide-divider">
+              {relations.map((relation) => (
+                <Relation
+                  key={relation.id}
+                  relation={relation}
+                  entity={entity}
+                  nameById={nameById}
+                  onSelect={onSelect}
+                />
+              ))}
+            </ul>
+          )}
+        </div>
+      ) : null}
     </aside>
   )
 }
 
-/**
- * Imperative handle for opening a document
- * from the graph (Task 21). Exposed as a
- * re-export so the explorer's "View source
- * document" action (a future V9 item) can
- * call it without importing the store.
- */
-export function openSourceDocument(documentId: string) {
-  documentSelectionStore.openDetail(documentId)
+/** "Line 3 uses Gripper G4". The name of the other entity leads to it. */
+function Relation({
+  relation,
+  entity,
+  nameById,
+  onSelect,
+}: {
+  relation: KGRelationship
+  entity: KGEntity
+  nameById: ReadonlyMap<string, string>
+  onSelect: (id: string) => void
+}): ReactNode {
+  const outgoing = relation.source_entity_id === entity.id
+  const otherId = outgoing ? relation.target_entity_id : relation.source_entity_id
+  const verb = relationWords(relation.relationship_type)
+  const other = (
+    <button
+      type="button"
+      onClick={() => onSelect(otherId)}
+      className="cursor-pointer break-words rounded-sm text-left font-medium text-brand-ink underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      {nameById.get(otherId) ?? "Unnamed entity"}
+    </button>
+  )
+
+  return (
+    <li
+      className="flex items-baseline justify-between gap-4 py-2.5"
+      data-testid={`graph-relation-${relation.id}`}
+    >
+      <p className="min-w-0 break-words">
+        {outgoing ? (
+          <>
+            {entity.name} {verb} {other}
+          </>
+        ) : (
+          <>
+            {other} {verb} {entity.name}
+          </>
+        )}
+      </p>
+      <span
+        className="tabular shrink-0 text-xs text-muted-foreground"
+        title="How sure the model was of this relation"
+      >
+        {Math.round(relation.confidence * 100)}%
+      </span>
+    </li>
+  )
 }

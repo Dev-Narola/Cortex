@@ -1,244 +1,101 @@
-/**
- * UsageBreakdown — the per-event-type
- * breakdown section.
- *
- * **F7 Part 4 (Task 11).** One row per
- * event type returned by
- * `GET /tenants/me/usage`'s `by_event` map.
- * Each row shows:
- *   - the human-readable event-type label
- *     (e.g. "Embeddings")
- *   - the unit-type-specific count
- *     (tokens / candidates / etc.)
- *   - the per-event cost in USD
- *
- * **Unknown event types.** The backend may
- * add new event types in the future
- * (the database schema is `str`-based).
- * The UI renders the raw enum value
- * (via `eventTypeLabel`'s default branch)
- * and skips the cost display if the
- * event-type row is missing the `cost_usd`
- * key. A test pins this defensive behaviour.
- *
- * **Empty state.** When `by_event` is empty
- * (a brand-new tenant) we show the standard
- * "No usage yet" copy (Task 19) — not an
- * error state.
- */
+/** The usage of the month by type of call, with the share of the cost. */
+
 "use client"
 
-import { Card, CardContent, ErrorState, Skeleton } from "@cortex/ui"
+import { Section, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@cortex/ui"
 
-import { useTenantUsage } from "@/hooks/usage"
-import { formatUsd } from "@/lib/utils/format"
+import { useUsageByType } from "@/hooks/usage"
+import { formatCost, formatInt } from "@/lib/utils/format"
+import { USAGE_TYPES, usageTypeLabel } from "@/services/usage"
 
-import { UNIT_TYPES, eventTypeLabel } from "@/services/usage"
+import { LoadError, RowsSkeleton } from "../load-states"
 
-const KNOWN_UNIT_KEYS: ReadonlySet<string> = new Set([
-  UNIT_TYPES.TOKENS,
-  UNIT_TYPES.CANDIDATES,
-  UNIT_TYPES.UNITS,
-])
+const KNOWN_TYPES = Object.keys(USAGE_TYPES)
 
-/**
- * Format the per-event-type "main number" —
- * the most user-relevant unit for that
- * event type. Tokens for embeddings /
- * completions, candidates for rerank, units
- * as a generic fall-back. Returns null if
- * the event-type row has no recognised
- * unit key (the backend may use a custom
- * one; we just don't have a "main number"
- * for it).
- *
- * **Implementation note.** With
- * `noUncheckedIndexedAccess: true` in
- * `tsconfig.base.json`, indexed access on
- * `Record<string, number>` returns
- * `number | undefined`. We capture the
- * value in a local `const` so the narrowing
- * survives across the return expression
- * (TS won't re-narrow an indexed access
- * expression that's repeated on the RHS).
- */
-function mainUnitsFor(
-  eventTypeKey: string,
-  units: Record<string, number>,
-): {
-  value: number
-  unit: string
-} | null {
-  // Pick the first recognised unit key in a
-  // deterministic order: tokens > candidates
-  // > units. The backend may add more unit
-  // types; we surface the first one we know
-  // about.
-  const tokens = units[UNIT_TYPES.TOKENS]
-  if (typeof tokens === "number" && Number.isFinite(tokens)) {
-    return { value: tokens, unit: "tokens" }
-  }
-  const candidates = units[UNIT_TYPES.CANDIDATES]
-  if (typeof candidates === "number" && Number.isFinite(candidates)) {
-    return { value: candidates, unit: "candidates" }
-  }
-  const genericUnits = units[UNIT_TYPES.UNITS]
-  if (typeof genericUnits === "number" && Number.isFinite(genericUnits)) {
-    return { value: genericUnits, unit: "units" }
-  }
-  // Fallback: take the first numeric key
-  // that isn't `cost_usd` (which is a money
-  // amount, not a count).
-  for (const [k, v] of Object.entries(units)) {
-    if (k === "cost_usd") continue
-    if (typeof v === "number" && Number.isFinite(v)) {
-      return { value: v, unit: k }
-    }
-  }
-  // Suppress unused-var lint by referencing
-  // the parameter.
-  void eventTypeKey
-  void KNOWN_UNIT_KEYS
-  return null
+/** Known types in their own order, then types this page does not know yet. */
+function byType(a: string, b: string): number {
+  const rank = (type: string) => (KNOWN_TYPES.includes(type) ? KNOWN_TYPES.indexOf(type) : 99)
+  return rank(a) - rank(b) || a.localeCompare(b)
 }
 
-/**
- * Sort the event-type rows in a deterministic,
- * user-friendly order. Embeddings first
- * (the most-common operation), then
- * completions, then rerank, then everything
- * else alphabetically. The order is purely
- * presentational; the backend's map is
- * unordered.
- */
-const PRIORITY_ORDER: ReadonlyArray<string> = [
-  "embedding",
-  "completion",
-  "rerank",
-  "storage",
-  "request",
-]
-
-function sortEventTypes(keys: ReadonlyArray<string>): string[] {
-  const priority = new Map(PRIORITY_ORDER.map((k, i) => [k, i]))
-  return [...keys].sort((a, b) => {
-    const aRank = priority.get(a)
-    const bRank = priority.get(b)
-    if (aRank !== undefined && bRank !== undefined) return aRank - bRank
-    if (aRank !== undefined) return -1
-    if (bRank !== undefined) return 1
-    return a.localeCompare(b)
-  })
+/** "48,200 tokens": the first unit that the API counted. */
+function amountOf(units: Record<string, number>): string {
+  const unit =
+    ["tokens", "units"].find((u) => u in units) ??
+    Object.keys(units).find((key) => key !== "cost_usd")
+  return unit ? `${formatInt(units[unit] ?? 0)} ${unit}` : "—"
 }
 
-export function UsageBreakdownSection() {
-  const { data, isLoading, isError, error, refetch } = useTenantUsage()
-
-  if (isLoading) return <UsageBreakdownSkeleton />
-
-  if (isError) {
-    return (
-      <ErrorState
-        title="Unable to load the usage breakdown."
-        description="We couldn't reach the usage service. Check your connection and try again."
-        retryLabel="Retry"
-        onRetry={() => {
-          void refetch()
-        }}
-        code={
-          error && "status" in error
-            ? String((error as { status?: number }).status ?? "")
-            : undefined
-        }
-      />
-    )
-  }
-
-  if (!data) return <UsageBreakdownSkeleton />
-
-  const eventKeys = sortEventTypes(Object.keys(data.by_event))
-
-  // Empty state — a brand-new tenant with no
-  // usage yet. Same copy as the spec's "no
-  // usage yet" example (Task 19).
-  if (eventKeys.length === 0) {
-    return <EmptyBreakdown />
-  }
+export function UsageBreakdown() {
+  const { data, isLoading, isLoadingError, error, refetch } = useUsageByType()
+  const types = Object.entries(data?.by_event ?? {}).sort(([a], [b]) => byType(a, b))
+  const total = data?.total_cost_usd ?? 0
 
   return (
-    <Card data-testid="usage-breakdown">
-      <CardContent className="space-y-3 p-0 sm:p-1">
-        <h3 className="font-display text-sm font-semibold tracking-tight">Usage breakdown</h3>
-        <p className="text-xs text-faint">
-          Per-event-type totals for the current period. Costs are the actual backend roll-ups — no
-          client-side arithmetic.
+    <Section title="By type">
+      {isLoadingError ? (
+        <LoadError
+          what="the usage by type"
+          error={error}
+          onRetry={refetch}
+          className="border-0 py-0"
+        />
+      ) : isLoading || !data ? (
+        <RowsSkeleton what="usage by type" data-testid="usage-breakdown-skeleton" />
+      ) : types.length === 0 ? (
+        <p data-testid="usage-breakdown-empty" className="text-sm text-muted-foreground">
+          No usage yet this month. It appears here after Cortex indexes a document or answers a
+          question.
         </p>
-        <ul className="space-y-1.5" data-testid="usage-breakdown-list">
-          {eventKeys.map((eventType) => {
-            const row = data.by_event[eventType] ?? {}
-            const main = mainUnitsFor(eventType, row)
-            const cost = typeof row.cost_usd === "number" ? row.cost_usd : null
-            return (
-              <li
-                key={eventType}
-                className="flex items-center justify-between gap-3 rounded-md border border-border bg-muted px-3 py-2"
-                data-testid={`usage-breakdown-row-${eventType}`}
-              >
-                <div>
-                  <p
-                    className="text-sm font-medium text-foreground"
-                    data-testid={`usage-breakdown-label-${eventType}`}
+      ) : (
+        <Table data-testid="usage-breakdown">
+          <TableHeader className="border-t-0">
+            <TableRow>
+              <TableHead className="pl-0">Type</TableHead>
+              <TableHead align="right">Amount</TableHead>
+              {total > 0 ? (
+                <TableHead className="hidden w-2/5 sm:table-cell">Share of the cost</TableHead>
+              ) : null}
+              <TableHead align="right" className="pr-0">
+                Cost
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody data-testid="usage-breakdown-list">
+            {types.map(([type, units]) => {
+              const share = Math.round((100 * (units.cost_usd ?? 0)) / total)
+              return (
+                <TableRow key={type} data-testid={`usage-breakdown-row-${type}`}>
+                  <TableCell
+                    className="pl-0 font-medium"
+                    data-testid={`usage-breakdown-label-${type}`}
                   >
-                    {eventTypeLabel(eventType)}
-                  </p>
-                  {main ? (
-                    <p
-                      className="text-xs text-faint"
-                      data-testid={`usage-breakdown-units-${eventType}`}
-                    >
-                      {main.value.toLocaleString("en-US", {
-                        maximumFractionDigits: 0,
-                      })}{" "}
-                      {main.unit}
-                    </p>
+                    {usageTypeLabel(type)}
+                  </TableCell>
+                  <TableCell align="right" className="tabular text-muted-foreground">
+                    {amountOf(units)}
+                  </TableCell>
+                  {total > 0 ? (
+                    <TableCell className="hidden sm:table-cell">
+                      <div className="flex items-center gap-3">
+                        <div aria-hidden className="h-1 flex-1 bg-secondary">
+                          <div className="h-1 bg-foreground" style={{ width: `${share}%` }} />
+                        </div>
+                        <span className="tabular w-10 text-right text-xs text-muted-foreground">
+                          {share}%
+                        </span>
+                      </div>
+                    </TableCell>
                   ) : null}
-                </div>
-                <p
-                  className="font-mono text-sm text-foreground"
-                  data-testid={`usage-breakdown-cost-${eventType}`}
-                >
-                  {cost === null ? "—" : formatUsd(cost)}
-                </p>
-              </li>
-            )
-          })}
-        </ul>
-      </CardContent>
-    </Card>
-  )
-}
-
-function EmptyBreakdown() {
-  return (
-    <Card data-testid="usage-breakdown-empty">
-      <CardContent className="space-y-2 p-0 sm:p-1 text-center">
-        <p className="text-sm font-medium text-foreground">No usage yet</p>
-        <p className="text-sm text-muted-foreground">
-          Usage will appear here once Cortex processes documents or handles AI requests.
-        </p>
-      </CardContent>
-    </Card>
-  )
-}
-
-function UsageBreakdownSkeleton() {
-  return (
-    <output
-      data-testid="usage-breakdown-skeleton"
-      aria-label="Loading usage breakdown"
-      className="block"
-    >
-      <Skeleton className="h-32 w-full" />
-    </output>
+                  <TableCell align="right" className="tabular pr-0">
+                    {units.cost_usd === undefined ? "—" : formatCost(units.cost_usd)}
+                  </TableCell>
+                </TableRow>
+              )
+            })}
+          </TableBody>
+        </Table>
+      )}
+    </Section>
   )
 }

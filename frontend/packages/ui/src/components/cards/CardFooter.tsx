@@ -1,14 +1,4 @@
-/**
- * CardFooter — the bottom action row of a card.
- *
- * Sits at the bottom of the card. By default lays out actions
- * (buttons) to the right with a top border separator. Use the
- * `justify` prop to push actions to the start (e.g. a single
- * full-width button) or center.
- *
- * **Used by.** Document card (open / delete actions), billing
- * plan card (select plan button), API key card (rotate / revoke).
- */
+/** CardFooter: the bottom action row of a card. */
 
 import { type HTMLAttributes, forwardRef } from "react"
 

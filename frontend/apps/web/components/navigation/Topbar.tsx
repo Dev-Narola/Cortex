@@ -1,13 +1,4 @@
-/**
- * Topbar — the top chrome of the authenticated app.
- *
- * start: mobile menu button + breadcrumb · centre: global search (⌘K)
- * end: theme toggle + user menu.
- *
- * The breadcrumb comes from a page override (`useBreadcrumb()`) when one is
- * registered, otherwise from the sidebar's nav definition, so labels match
- * the nav and raw ids (UUIDs) never show up as crumbs.
- */
+/** Menu button and breadcrumb, search, theme and user menu. Ids never show up as crumbs. */
 
 "use client"
 
@@ -18,7 +9,6 @@ import { Breadcrumb, Icon, TooltipRoot, Topbar as TopbarPrimitive } from "@corte
 
 import { GlobalSearch } from "@/components/search/GlobalSearch"
 import { ThemeToggle } from "@/components/theme-toggle"
-import { useBreadcrumb } from "./BreadcrumbProvider"
 import { navItemFor } from "./SidebarNav"
 import { UserMenu } from "./UserMenu"
 
@@ -45,12 +35,10 @@ export function crumbsFor(pathname: string): { label: string; href?: string }[] 
 
 export function Topbar({ onOpenMobileNav }: TopbarProps): ReactNode {
   const pathname = usePathname() ?? "/"
-  const override = useBreadcrumb()
-  const items = override && override.items.length > 0 ? override.items : crumbsFor(pathname)
 
   return (
     <TopbarPrimitive
-      className="h-16 border-divider bg-background/75 px-4 backdrop-blur-lg sm:px-6 lg:px-10"
+      className="px-4 sm:px-6"
       start={
         <>
           {onOpenMobileNav ? (
@@ -59,13 +47,13 @@ export function Topbar({ onOpenMobileNav }: TopbarProps): ReactNode {
                 type="button"
                 onClick={onOpenMobileNav}
                 aria-label="Open navigation"
-                className="-ml-1 flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:hidden"
+                className="-ml-2 flex h-11 w-11 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:hidden"
               >
                 <Icon name="Menu" className="h-4 w-4" />
               </button>
             </TooltipRoot>
           ) : null}
-          <Breadcrumb items={items} className="hidden min-w-0 sm:flex" />
+          <Breadcrumb items={crumbsFor(pathname)} className="hidden min-w-0 sm:flex" />
         </>
       }
       center={<GlobalSearch />}

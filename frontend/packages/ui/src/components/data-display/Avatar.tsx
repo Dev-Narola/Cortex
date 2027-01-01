@@ -1,25 +1,6 @@
 "use client"
 
-/**
- * Avatar — user / team / agent / organisation initial.
- *
- * **F1 scope (Task 20).** Image with graceful fallback. If the
- * image fails to load (404, network error, missing `src`),
- * the component renders initials or an icon instead — never
- * a broken `<img>` tag.
- *
- * **Sizes.** `xs` (20), `sm` (28), `md` (40), `lg` (56), `xl` (80).
- * The width/height attributes are always set so the image
- * reserves the right amount of space before it loads.
- *
- * **Initials.** When `name="Ada Lovelace"` we render `AL`. When
- * `name` is missing we fall through to the icon slot.
- *
- * **Theme integration.** `bg-muted` + `text-muted-foreground`
- * for the fallback surface — flips correctly between light
- * and dark. Custom `tone` colours all come from the design
- * tokens.
- */
+/** Avatar: user / team / agent / organisation initial. */
 
 import { type HTMLAttributes, type ImgHTMLAttributes, forwardRef, useState } from "react"
 
@@ -27,7 +8,6 @@ import { Icon, type IconName } from "../../icons/Icon"
 import { cn } from "../../utils/cn"
 
 const SIZES = {
-  xs: "h-5 w-5 text-[10px]",
   sm: "h-7 w-7 text-xs",
   md: "h-10 w-10 text-sm",
   lg: "h-14 w-14 text-base",
@@ -35,10 +15,8 @@ const SIZES = {
 } as const
 
 const TONES = {
-  default: "bg-muted text-muted-foreground",
+  default: "bg-secondary text-foreground",
   primary: "bg-brand-soft text-brand-ink",
-  accent: "bg-surface-tint text-foreground",
-  inverse: "bg-gray-900 text-gray-50",
 } as const
 
 export type AvatarSize = keyof typeof SIZES

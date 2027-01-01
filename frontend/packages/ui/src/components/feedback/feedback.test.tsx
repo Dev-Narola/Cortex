@@ -1,9 +1,3 @@
-/**
- * Feedback primitives — Spinner, Skeleton, Tooltip.
- *
- * F1 Part 4 (Task 37).
- */
-
 import { render, screen } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
 

@@ -1,15 +1,4 @@
-/**
- * DialogHeader — top section of a Dialog.
- *
- * **F1 Part 3 (Task 22).** Typically holds a `DialogTitle` and
- * a `DialogDescription`, but accepts any children so a custom
- * header (e.g. a logo + title row) can be composed.
- *
- * **Layout.** `flex flex-col` with `space-y-1.5` so the title and
- * description sit close together. `text-left` is the default
- * (LTR) — pass `text-center` via `className` for confirmations
- * with a centred icon header.
- */
+/** DialogHeader: top section of a Dialog. */
 
 import type { HTMLAttributes } from "react"
 

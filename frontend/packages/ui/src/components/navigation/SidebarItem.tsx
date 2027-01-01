@@ -1,28 +1,4 @@
-/**
- * SidebarItem — a single nav row.
- *
- * **F1 Part 3 (Task 27).** Visual row in the sidebar. Pair
- * with `next/link` via the `asChild` pattern to make it
- * a real anchor (the parent `next/link` slots itself as
- * the child of `SidebarItem`).
- *
- * **States.** `default | active | disabled`.
- *   - `active` paints the row with the brand-tinted
- *     background + a left edge bar.
- *   - `disabled` is for permission-gated items the user
- *     doesn't have access to.
- *
- * **Icon + label.** `iconLeft` is a lucide icon (or any
- * node); `children` is the label. When the parent
- * `Sidebar` is `collapsed`, the label is hidden and the
- * icon centres itself.
- *
- * **asChild.** When `asChild` is true, the caller passes
- * a single React element (typically `next/link`) as the
- * children; the SidebarItem's styles are merged onto the
- * slotted child via Radix Slot. The iconLeft / label /
- * iconRight layout lives inside the slotted child.
- */
+/** SidebarItem: a single nav row. */
 
 import { Slot } from "@radix-ui/react-slot"
 import { type AnchorHTMLAttributes, forwardRef } from "react"
@@ -33,8 +9,7 @@ export type SidebarItemState = "default" | "active" | "disabled"
 
 const STATE = {
   default: "text-muted-foreground hover:bg-muted hover:text-foreground",
-  // Raised pill + orange icon: marks the current place without a glow.
-  active: "bg-card text-foreground shadow-xs ring-1 ring-border [&_svg]:text-brand",
+  active: "bg-brand-soft text-brand-ink",
   disabled: "opacity-50 pointer-events-none",
 } as const
 
@@ -55,8 +30,8 @@ const SidebarItem = forwardRef<HTMLAnchorElement, SidebarItemProps>(
     ref,
   ) => {
     const classNames = cn(
-      "group relative flex h-9 items-center gap-3 rounded-lg px-3 text-sm font-medium transition-[background-color,color,box-shadow] duration-fast",
-      "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+      "flex h-8 items-center gap-2.5 rounded-md px-2.5 text-sm font-medium transition-colors duration-fast [@media(pointer:coarse)]:h-11",
+      "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
       STATE[state],
       className,
     )

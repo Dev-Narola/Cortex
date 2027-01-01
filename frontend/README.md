@@ -1,100 +1,72 @@
-# Cortex Frontend
+# Cortex web app
 
-Cortex is a multi-tenant AI Knowledge & Agent Platform. This
-directory hosts the **frontend monorepo** that consumes the
-Cortex backend API.
+The website and the app, built with Next.js 15, React 19, TypeScript and Tailwind CSS 4. It talks to the Cortex API and holds no data of its own.
 
-## Stack
+## Run it
 
-* **Next.js 15** (App Router) + **React 19** + **TypeScript 5.6**
-* **Tailwind CSS v4** + **shadcn/ui** (Radix primitives)
-* **TanStack Query** for REST, **urql + graphcache** for GraphQL
-* **Zustand** for global UI state
-* **openapi-typescript** to generate the API client from the
-  backend's OpenAPI spec (single source of truth)
-* **native WebSocket** for streaming chat and ingestion status
-* **react-force-graph-3d** for the knowledge-graph explorer
-* **GSAP** (marketing) + **Framer Motion** (in-app) for animation
-* **Playwright** (E2E) + **Vitest** (unit/component)
-
-## Layout
-
-```
-frontend/
-├── apps/
-│   └── web/             # the Next.js application (only deployable)
-├── packages/
-│   ├── api-client/      # typed REST client (generated types + hand-written runtime)
-│   ├── ui/              # shadcn primitives + OKLCH design tokens
-│   └── config/          # Zod env validation + endpoint registry
-├── biome.json           # workspace-level lint/format config
-├── pnpm-workspace.yaml
-├── tsconfig.base.json   # shared TS config; every package extends it
-└── package.json         # only Biome + Vitest + TypeScript at the root
-```
-
-**Rule of thumb:** the root `package.json` never holds React deps.
-Every shared package is consumed via `workspace:*`.
-
-## Quick start
+You need Node.js 20 or newer, pnpm 10, and a running API ([Cortex/README.md](../Cortex/README.md)).
 
 ```bash
-# from the repo root
-cd frontend
-
-# install dependencies (pnpm 10+)
 pnpm install
-
-# generate the API client from the running backend
-pnpm codegen
-
-# run the web app (defaults to http://localhost:3000)
-pnpm dev
+cp apps/web/.env.example apps/web/.env.local
+pnpm dev          # http://localhost:3000
 ```
 
-The web app expects the backend at `http://localhost:8000` by
-default — override with `NEXT_PUBLIC_API_URL` in `.env.local`.
-
-## Useful commands
-
 | Command | What it does |
-| --- | --- |
-| `pnpm dev` | Run the web app in dev mode |
-| `pnpm build` | Production build (all packages) |
-| `pnpm test` | Run all unit/component tests |
-| `pnpm test:unit` | Unit tests for the web app only |
-| `pnpm test:e2e` | Playwright E2E tests |
-| `pnpm lint` | Lint (Biome) |
-| `pnpm format` | Auto-format (Biome) |
-| `pnpm typecheck` | TypeScript checks across the workspace |
-| `pnpm codegen` | Regenerate `@cortex/api-client` from the backend |
-| `pnpm clean` | Remove build / cache artifacts |
+|---|---|
+| `pnpm lint`, `pnpm lint:fix` | Check and repair style with Biome |
+| `pnpm typecheck` | TypeScript |
+| `pnpm test:unit` | Vitest, for `apps/web` |
+| `pnpm --filter @cortex/ui test:unit` | Vitest, for the components |
+| `pnpm test:e2e` | Playwright. Needs a running API |
+| `pnpm build` | Production build |
 
-## Design system
+## Folders
 
-The `@cortex/ui` package owns the design tokens (OKLCH color
-tables, type scale, motion) and the unstyled Radix primitives.
-The web app composes them — see `apps/web/components/` for
-the app-specific components.
+| Path | What is there |
+|---|---|
+| `apps/web/app` | Pages. `(marketing)` is public, `(app)` needs a login |
+| `apps/web/components` | Components, by feature |
+| `apps/web/hooks` | Queries and actions, one file per feature |
+| `apps/web/services` | Calls to the API and their types, one file per feature |
+| `apps/web/lib` | Login, WebSocket, graph drawing, helpers |
+| `packages/ui` | Shared components and design tokens ([README](packages/ui/README.md)) |
+| `packages/api-client` | The fetch wrapper ([README](packages/api-client/README.md)) |
+| `packages/config` | Checked settings ([README](packages/config/README.md)) |
 
-## Real-time
+A page asks a **hook**, the hook asks a **service**, and the service uses the **API client**. The types of the API are written by hand in `services`. Nothing makes them from the backend, so change both sides together.
 
-Native WebSocket via a custom `useSocket` hook (see
-`apps/web/lib/socket/`). Reconnection is exponential-backoff +
-silent-resume; the surface is documented in
-`Docs/frontend/real-time.md`.
+## Data
 
-## Auth
+- **Data from the server** lives in TanStack Query. It counts as fresh for 30 seconds. A failed read is tried again twice, except after a 4xx answer, which a second try cannot change. A failed change is never repeated, so nothing is sent two times. These rules are in `apps/web/lib/query/client.ts`.
+- **State of the page**, such as an open panel, lives in the component or in a small Zustand store.
+- The documents page loads up to 200 documents, then searches and sorts them in the browser, because the API cannot do that.
 
-JWT access token in memory (Zustand store, never
-localStorage). Refresh token in an httpOnly cookie set by the
-backend. The Next.js middleware gates the `(app)` route group
-server-side before any client bundle byte ships.
+## Login
 
-## Documentation
+The tokens are kept in `sessionStorage`: a reload keeps you signed in, and closing the tab signs you out. A cookie, `cortex_auth_hint`, holds only the value `1`. It lets `apps/web/middleware.ts` send people to the login page early. It protects nothing: the API checks every request.
 
-* [Design system](../Docs/frontend/design-system.md)
-* [Routing](../Docs/frontend/routing.md)
-* [State management](../Docs/frontend/state-management.md)
-* [Real-time](../Docs/frontend/real-time.md)
-* [Accessibility](../Docs/frontend/accessibility.md)
+When the API answers `401`, the client gets new tokens once and repeats the request. If several requests fail together, they share one refresh. The reasons behind this are in [security.md](../Docs/security.md).
+
+## Live updates
+
+- **Chat** opens a WebSocket when you send a question. It does not reconnect by itself, because that would ask the question again.
+- **Documents** share one WebSocket for status messages. If it fails, the page asks the API every 5 seconds while something is in progress.
+
+## Settings
+
+| Name | Local value |
+|---|---|
+| `NEXT_PUBLIC_API_URL` | `http://localhost:8000` |
+| `NEXT_PUBLIC_WS_URL` | `ws://localhost:8000` |
+| `NEXT_PUBLIC_APP_URL` | `http://localhost:3000` |
+
+They become part of the built files. A change needs a new build, and a secret must never be put here.
+
+## Production
+
+Vercel builds `frontend/apps/web` after each push to `main`. It does not wait for the backend, so make API changes in two steps: first add the new thing to the backend, then use it here. The address of the web app must be in `CORS_ALLOWED_ORIGINS` of the API. Preview pages on other addresses therefore cannot reach the production API.
+
+The web app sends no analytics events and has no tracking.
+
+Colours, type and component rules are in the [design system](../Docs/frontend/design-system.md).

@@ -1,46 +1,23 @@
-/**
- * Document components — F3 Part 3 (Tasks 21-30).
- *
- * Covers:
- *   - FileUploadTab + UrlUploadTab
- *   - UploadDocumentModal (tabs, submit, validation,
- *     cancel during upload, success + error toasts)
- *   - DocumentDetailDrawer (open from selection,
- *     metadata + status, delete + reprocess buttons)
- *   - DeleteDocumentDialog (confirm + success)
- *   - ReprocessDocumentDialog (confirm + success)
- *   - DocumentMetadata (renders the placeholder
- *     "—" rows for fields the V4 API doesn't
- *     expose)
- *   - MetadataRow
- *   - DocumentHeader
- *   - DocumentSelectionProvider Part 3 update
- *     (openDetail sets isOpen=true)
- */
+/** Document upload, detail drawer, delete and reprocess. */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { ApiError } from "@cortex/api-client"
 import { ToastProvider, ToastViewport } from "@cortex/ui"
 
-import {
-  DocumentSelectionProvider,
-  useDocumentSelection,
-} from "@/components/documents/DocumentSelectionProvider"
 import { useDocumentSelectionStore } from "@/components/documents/DocumentSelectionStore"
 import { DeleteDocumentDialog } from "@/components/documents/actions/DeleteDocumentDialog"
 import { ReprocessDocumentDialog } from "@/components/documents/actions/ReprocessDocumentDialog"
 import { DocumentDetailDrawer } from "@/components/documents/detail/DocumentDetailDrawer"
-import { DocumentHeader } from "@/components/documents/detail/DocumentHeader"
 import { DocumentMetadata } from "@/components/documents/detail/DocumentMetadata"
-import { MetadataRow } from "@/components/documents/detail/MetadataRow"
 import { FileUploadTab } from "@/components/documents/upload/FileUploadTab"
 import { UploadDocumentModal } from "@/components/documents/upload/UploadDocumentModal"
 import { UrlUploadTab } from "@/components/documents/upload/UrlUploadTab"
 import { getApiClient } from "@/lib/auth/api-client"
+import { useAuthStore } from "@/lib/auth/store"
 import type { Document } from "@/services/documents"
 
 vi.mock("@/lib/auth/api-client", async () => {
@@ -49,7 +26,6 @@ vi.mock("@/lib/auth/api-client", async () => {
   return {
     ...actual,
     getApiClient: vi.fn(),
-    resetApiClient: vi.fn(),
   }
 })
 
@@ -87,20 +63,7 @@ function makeFile(name: string, size = 10, type = "application/pdf"): File {
   return new File([new Uint8Array(size)], name, { type })
 }
 
-/**
- * Set files on a hidden `<input type="file">` via a
- * `change` event. The FileUploadTab's input is
- * `sr-only` (visually hidden) and lives inside a
- * Radix Dialog portal — so `container.querySelector`
- * can't see it. We query the document directly, then
- * set the `files` property + fire a `change` event.
- *
- * **Why not user.upload?** The input is `sr-only`;
- * user-event's upload helper reads
- * `input.namespaceURI` and crashes with
- * `Cannot read properties of null` when the input
- * isn't attached to a real DOM.
- */
+/** user-event cannot upload to the visually hidden input inside the dialog portal. */
 function setFileOnInput(file: File): void {
   const input = document.querySelector('input[type="file"]') as HTMLInputElement | null
   if (!input) throw new Error("file input not found")
@@ -112,12 +75,8 @@ function setFileOnInput(file: File): void {
 }
 
 beforeEach(() => {
-  // F4 Part 3: the selection store is
-  // module-level; reset before every test
-  // so the test order doesn't matter.
-  useDocumentSelectionStore.getState().reset()
-  // Radix + happy-dom emit portal warnings we don't
-  // care about in unit tests.
+  useDocumentSelectionStore.getState().closeDetail()
+  // Radix and happy-dom print portal warnings.
   vi.spyOn(console, "error").mockImplementation(() => {})
 })
 
@@ -130,19 +89,20 @@ afterEach(() => {
 // ---------------------------------------------------------------------------
 
 describe("FileUploadTab", () => {
-  it("renders the drop zone with the supported-types copy", () => {
+  it("says which files it takes, and how large", () => {
     render(<FileUploadTab file={null} onChange={() => {}} />)
-    expect(screen.getByText(/drag & drop a file, or click to browse/i)).toBeInTheDocument()
-    expect(screen.getByText(/\.pdf, \.docx, \.txt, \.md/i)).toBeInTheDocument()
+    expect(screen.getByLabelText(/drop a file here/i)).toHaveAttribute(
+      "accept",
+      ".pdf,.docx,.txt,.md",
+    )
+    expect(screen.getByText(/pdf, word.*markdown.*text.*10 MB/i)).toBeInTheDocument()
   })
 
   it("shows the chosen file's name + size", () => {
     render(
       <FileUploadTab file={makeFile("plan.pdf", 2048, "application/pdf")} onChange={() => {}} />,
     )
-    // The file name shows in the drop-zone + the
-    // chip — assert both are present.
-    expect(screen.getAllByText("plan.pdf").length).toBeGreaterThanOrEqual(1)
+    expect(screen.getByText("plan.pdf")).toBeInTheDocument()
     expect(screen.getByText(/2\.0\s?KB/)).toBeInTheDocument()
   })
 
@@ -192,47 +152,21 @@ describe("UrlUploadTab", () => {
 
 describe("UploadDocumentModal", () => {
   it("renders both tabs and the disabled submit", () => {
-    render(
-      <QueryClientProvider
-        client={
-          new QueryClient({
-            defaultOptions: { mutations: { retry: false }, queries: { retry: false } },
-          })
-        }
-      >
-        <ToastProvider>
-          <UploadDocumentModal open onOpenChange={() => {}} />
-          <ToastViewport />
-        </ToastProvider>
-      </QueryClientProvider>,
-    )
+    render(<UploadDocumentModal open onOpenChange={() => {}} />, { wrapper: makeWrapper() })
     expect(screen.getByRole("tab", { name: /^file$/i })).toBeInTheDocument()
-    expect(screen.getByRole("tab", { name: /^url$/i })).toBeInTheDocument()
+    expect(screen.getByRole("tab", { name: /^web address$/i })).toBeInTheDocument()
     // Submit is disabled until a file/url is provided
     expect(screen.getByRole("button", { name: /^upload$/i })).toBeDisabled()
   })
 
-  it("shows the URL tab copy on the URL tab", async () => {
+  it("asks for an address on the web address tab", async () => {
     const user = userEvent.setup()
-    render(
-      <QueryClientProvider
-        client={
-          new QueryClient({
-            defaultOptions: { mutations: { retry: false }, queries: { retry: false } },
-          })
-        }
-      >
-        <ToastProvider>
-          <UploadDocumentModal open onOpenChange={() => {}} />
-          <ToastViewport />
-        </ToastProvider>
-      </QueryClientProvider>,
-    )
-    await user.click(screen.getByRole("tab", { name: /^url$/i }))
+    render(<UploadDocumentModal open onOpenChange={() => {}} />, { wrapper: makeWrapper() })
+    await user.click(screen.getByRole("tab", { name: /^web address$/i }))
     expect(screen.getByPlaceholderText(/https:\/\/example.com/i)).toBeInTheDocument()
   })
 
-  it("uploads a valid file and shows a success toast", async () => {
+  it("uploads a valid file and closes", async () => {
     const post = vi.fn().mockResolvedValue({
       id: "new",
       status: "pending",
@@ -243,56 +177,30 @@ describe("UploadDocumentModal", () => {
     const onUploaded = vi.fn()
 
     const user = userEvent.setup()
-    render(
-      <QueryClientProvider
-        client={
-          new QueryClient({
-            defaultOptions: { mutations: { retry: false }, queries: { retry: false } },
-          })
-        }
-      >
-        <ToastProvider>
-          <UploadDocumentModal open onOpenChange={onOpenChange} onUploaded={onUploaded} />
-          <ToastViewport />
-        </ToastProvider>
-      </QueryClientProvider>,
-    )
+    render(<UploadDocumentModal open onOpenChange={onOpenChange} onUploaded={onUploaded} />, {
+      wrapper: makeWrapper(),
+    })
     const file = makeFile("plan.pdf", 1024, "application/pdf")
     setFileOnInput(file)
 
     await user.click(screen.getByRole("button", { name: /^upload$/i }))
 
     await waitFor(() => expect(post).toHaveBeenCalled())
-    // Wait for the modal to close (success path).
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
     expect(onUploaded).toHaveBeenCalledWith("new")
   })
 
-  it("surfaces an error toast when the upload fails", async () => {
+  it("shows why an upload failed and stays open", async () => {
     const post = vi.fn().mockRejectedValue(new ApiError(413, { message: "Too large" }))
     getApiClientMock.mockReturnValue({ post } as never)
     const onOpenChange = vi.fn()
 
     const user = userEvent.setup()
-    render(
-      <QueryClientProvider
-        client={
-          new QueryClient({
-            defaultOptions: { mutations: { retry: false }, queries: { retry: false } },
-          })
-        }
-      >
-        <ToastProvider>
-          <UploadDocumentModal open onOpenChange={onOpenChange} />
-          <ToastViewport />
-        </ToastProvider>
-      </QueryClientProvider>,
-    )
+    render(<UploadDocumentModal open onOpenChange={onOpenChange} />, { wrapper: makeWrapper() })
     setFileOnInput(makeFile("plan.pdf", 1024, "application/pdf"))
     await user.click(screen.getByRole("button", { name: /^upload$/i }))
 
-    await waitFor(() => expect(post).toHaveBeenCalled())
-    // The modal should NOT close on failure
+    expect(await screen.findByRole("alert")).toHaveTextContent(/./)
     expect(onOpenChange).not.toHaveBeenCalledWith(false)
   })
 
@@ -301,21 +209,8 @@ describe("UploadDocumentModal", () => {
     const post = vi.fn().mockResolvedValue({ id: "doc-url", status: "pending", message: "queued" })
     getApiClientMock.mockReturnValue({ post } as never)
     const onOpenChange = vi.fn()
-    render(
-      <QueryClientProvider
-        client={
-          new QueryClient({
-            defaultOptions: { mutations: { retry: false }, queries: { retry: false } },
-          })
-        }
-      >
-        <ToastProvider>
-          <UploadDocumentModal open onOpenChange={onOpenChange} />
-          <ToastViewport />
-        </ToastProvider>
-      </QueryClientProvider>,
-    )
-    await user.click(screen.getByRole("tab", { name: /^url$/i }))
+    render(<UploadDocumentModal open onOpenChange={onOpenChange} />, { wrapper: makeWrapper() })
+    await user.click(screen.getByRole("tab", { name: /^web address$/i }))
     await user.type(
       await screen.findByPlaceholderText(/https:\/\/example.com/i),
       "https://docs.example.com/guide",
@@ -325,7 +220,7 @@ describe("UploadDocumentModal", () => {
       expect(post).toHaveBeenCalledWith(
         "/api/v1/documents/url",
         { url: "https://docs.example.com/guide" },
-        {},
+        { signal: expect.any(AbortSignal) },
       ),
     )
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
@@ -336,93 +231,35 @@ describe("UploadDocumentModal", () => {
 // Document detail (drawer + pieces)
 // ---------------------------------------------------------------------------
 
-function SelectOpener({ id }: { id: string }) {
-  const { openDetail } = useDocumentSelection()
-  return (
-    <button type="button" onClick={() => openDetail(id)}>
-      open
-    </button>
-  )
+function openDrawer(id: string) {
+  useDocumentSelectionStore.getState().openDetail(id)
+  render(<DocumentDetailDrawer />, { wrapper: makeWrapper() })
 }
-
-describe("DocumentSelectionProvider (Part 3)", () => {
-  it("openDetail() sets isOpen=true and selectedId", async () => {
-    const user = userEvent.setup()
-    function Probe() {
-      const sel = useDocumentSelection()
-      return (
-        <span data-testid="state">
-          {`${sel.selectedId ?? "null"}|${sel.isOpen ? "open" : "closed"}`}
-        </span>
-      )
-    }
-    render(
-      <DocumentSelectionProvider>
-        <SelectOpener id="d-1" />
-        <Probe />
-      </DocumentSelectionProvider>,
-    )
-    expect(screen.getByTestId("state")).toHaveTextContent("null|closed")
-    await user.click(screen.getByRole("button", { name: /open/i }))
-    expect(await screen.findByTestId("state")).toHaveTextContent("d-1|open")
-  })
-})
 
 describe("DocumentDetailDrawer", () => {
   it("renders the loading state when no data is yet available", async () => {
-    // A never-resolving get → stays in isLoading
     getApiClientMock.mockReturnValue({
       get: vi.fn().mockReturnValue(new Promise(() => {})),
     } as never)
-    render(
-      <DocumentSelectionProvider>
-        <SelectOpener id="d-1" />
-        <DocumentDetailDrawer />
-      </DocumentSelectionProvider>,
-      { wrapper: makeWrapper() },
-    )
-    // Trigger the open
-    screen.getByRole("button", { name: /open/i }).click()
-    // The drawer mounts the status surface while fetching
+    openDrawer("d-1")
     await waitFor(() => expect(screen.getAllByRole("status").length).toBeGreaterThan(0))
   })
 
-  it("renders the document metadata when the fetch resolves", async () => {
+  it("shows the title, the status and the facts", async () => {
     getApiClientMock.mockReturnValue({
       get: vi.fn().mockResolvedValue(makeDoc({ title: "Plan", status: "indexed" })),
     } as never)
-    render(
-      <DocumentSelectionProvider>
-        <SelectOpener id="d-1" />
-        <DocumentDetailDrawer />
-      </DocumentSelectionProvider>,
-      { wrapper: makeWrapper() },
-    )
-    screen.getByRole("button", { name: /open/i }).click()
-    // The title shows in both the header and the
-    // metadata row — assert on the header specifically.
-    expect(await screen.findByRole("heading", { name: /plan/i })).toBeInTheDocument()
-    // Status badge shows in both the header and the
-    // metadata row; assert it exists.
-    expect(screen.getAllByText("Indexed").length).toBeGreaterThanOrEqual(1)
-    expect(screen.getAllByText("application/pdf").length).toBeGreaterThan(0)
-    // Placeholders for fields the V4 API doesn't expose.
-    const dashes = screen.getAllByText("—")
-    expect(dashes.length).toBeGreaterThanOrEqual(4) // file size, updated, chunks, metadata
+    openDrawer("d-1")
+    expect(await screen.findByRole("heading", { name: "Plan" })).toBeInTheDocument()
+    expect(screen.getByText("Indexed")).toBeInTheDocument()
+    expect(screen.getByText("PDF")).toHaveAttribute("title", "application/pdf")
   })
 
   it("renders the not-found state for a 404", async () => {
     getApiClientMock.mockReturnValue({
       get: vi.fn().mockRejectedValue(new ApiError(404, { message: "not found" })),
     } as never)
-    render(
-      <DocumentSelectionProvider>
-        <SelectOpener id="d-missing" />
-        <DocumentDetailDrawer />
-      </DocumentSelectionProvider>,
-      { wrapper: makeWrapper() },
-    )
-    screen.getByRole("button", { name: /open/i }).click()
+    openDrawer("d-missing")
     expect(await screen.findByText(/document not found/i)).toBeInTheDocument()
   })
 
@@ -430,14 +267,7 @@ describe("DocumentDetailDrawer", () => {
     getApiClientMock.mockReturnValue({
       get: vi.fn().mockResolvedValue(makeDoc()),
     } as never)
-    render(
-      <DocumentSelectionProvider>
-        <SelectOpener id="d-1" />
-        <DocumentDetailDrawer />
-      </DocumentSelectionProvider>,
-      { wrapper: makeWrapper() },
-    )
-    screen.getByRole("button", { name: /open/i }).click()
+    openDrawer("d-1")
     expect(await screen.findByRole("button", { name: /^delete$/i })).toBeInTheDocument()
     expect(await screen.findByRole("button", { name: /^reprocess$/i })).toBeInTheDocument()
   })
@@ -446,16 +276,27 @@ describe("DocumentDetailDrawer", () => {
     getApiClientMock.mockReturnValue({
       get: vi.fn().mockResolvedValue(makeDoc({ status: "parsing" })),
     } as never)
-    render(
-      <DocumentSelectionProvider>
-        <SelectOpener id="d-1" />
-        <DocumentDetailDrawer />
-      </DocumentSelectionProvider>,
-      { wrapper: makeWrapper() },
-    )
-    screen.getByRole("button", { name: /open/i }).click()
+    openDrawer("d-1")
     const reprocess = await screen.findByRole("button", { name: /^reprocess$/i })
     expect(reprocess).toBeDisabled()
+  })
+
+  it("offers Retry for a failed or a lost pending document", async () => {
+    getApiClientMock.mockReturnValue({
+      get: vi.fn().mockResolvedValue(makeDoc({ status: "pending" })),
+    } as never)
+    openDrawer("d-1")
+    expect(await screen.findByRole("button", { name: /^retry$/i })).toBeEnabled()
+  })
+
+  it("hides the write actions from viewers", async () => {
+    useAuthStore.setState({ user: { id: "u", email: "v@a.dev", role: "viewer", tenantId: "t" } })
+    getApiClientMock.mockReturnValue({ get: vi.fn().mockResolvedValue(makeDoc()) } as never)
+    openDrawer("d-1")
+    expect(await screen.findByRole("button", { name: /copy id/i })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /^delete$/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /^reprocess$/i })).not.toBeInTheDocument()
+    useAuthStore.getState().clear()
   })
 })
 
@@ -464,47 +305,11 @@ describe("DocumentDetailDrawer", () => {
 // ---------------------------------------------------------------------------
 
 describe("DocumentMetadata", () => {
-  it("renders the title, status, source, file type, created + id", () => {
-    render(
-      <DocumentMetadata
-        document={makeDoc({
-          id: "abc-123",
-          title: "My Doc",
-          status: "indexed",
-          mime_type: "text/plain",
-          created_at: "2025-01-01T00:00:00.000Z",
-        })}
-      />,
-    )
-    // <dl> is not exposed as a "list" role in
-    // testing-library — assert via the data the
-    // rows actually contain.
-    expect(screen.getByText("My Doc")).toBeInTheDocument()
-    expect(screen.getByText("Indexed")).toBeInTheDocument()
-    // mime_type shows in both the Source and the
-    // File type rows; assert the count.
-    expect(screen.getAllByText("text/plain").length).toBe(2)
+  it("shows the type as a word, the date and the id", () => {
+    render(<DocumentMetadata document={makeDoc({ id: "abc-123", mime_type: "text/markdown" })} />)
+    expect(screen.getByText("Markdown")).toBeInTheDocument()
+    expect(screen.getByText(/2025/)).toBeInTheDocument()
     expect(screen.getByText("abc-123")).toBeInTheDocument()
-  })
-})
-
-describe("DocumentHeader", () => {
-  it("renders the title and the status badge", () => {
-    render(<DocumentHeader document={makeDoc({ title: "Header Test" })} />)
-    expect(screen.getByRole("heading", { name: /header test/i })).toBeInTheDocument()
-    expect(screen.getByText("Indexed")).toBeInTheDocument()
-  })
-})
-
-describe("MetadataRow", () => {
-  it("renders the label + value", () => {
-    render(<MetadataRow label="Foo" value="bar" />)
-    const row = screen.getByText("Foo").closest("div")!
-    expect(within(row).getByText("bar")).toBeInTheDocument()
-  })
-  it("renders a placeholder when value is null", () => {
-    render(<MetadataRow label="Foo" value={null} />)
-    expect(screen.getByText("—")).toBeInTheDocument()
   })
 })
 

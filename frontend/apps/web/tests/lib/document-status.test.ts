@@ -1,11 +1,3 @@
-/**
- * Document status helpers — F3 Part 4 (Task 34 + 44).
- *
- * Covers the strict status union, the ordering
- * rule (for the "no stale regression" guarantee),
- * and the visual-progress map.
- */
-
 import { describe, expect, it } from "vitest"
 
 import {
@@ -14,7 +6,6 @@ import {
   isInFlight,
   shouldApplyStatus,
   statusLabel,
-  statusOrder,
   statusProgress,
 } from "@/lib/documents/status"
 
@@ -39,21 +30,7 @@ describe("status union", () => {
   })
 })
 
-describe("statusOrder", () => {
-  it("returns 0..4 for the happy path", () => {
-    expect(statusOrder("pending")).toBe(0)
-    expect(statusOrder("parsing")).toBe(1)
-    expect(statusOrder("chunking")).toBe(2)
-    expect(statusOrder("embedding")).toBe(3)
-    expect(statusOrder("indexed")).toBe(4)
-  })
-
-  it("puts failed above the happy path (terminal)", () => {
-    expect(statusOrder("failed")).toBe(5)
-  })
-})
-
-describe("shouldApplyStatus (Task 44 — no stale regression)", () => {
+describe("shouldApplyStatus (no stale regression)", () => {
   it("accepts the canonical progression", () => {
     expect(shouldApplyStatus("pending", "parsing")).toBe(true)
     expect(shouldApplyStatus("parsing", "chunking")).toBe(true)
@@ -62,8 +39,6 @@ describe("shouldApplyStatus (Task 44 — no stale regression)", () => {
   })
 
   it("rejects a stale happy-path event", () => {
-    // already at embedding, a stale parsing
-    // arrives — drop it.
     expect(shouldApplyStatus("embedding", "parsing")).toBe(false)
     expect(shouldApplyStatus("indexed", "chunking")).toBe(false)
   })
@@ -72,8 +47,14 @@ describe("shouldApplyStatus (Task 44 — no stale regression)", () => {
     expect(shouldApplyStatus("pending", "failed")).toBe(true)
     expect(shouldApplyStatus("parsing", "failed")).toBe(true)
     expect(shouldApplyStatus("embedding", "failed")).toBe(true)
-    // Even after indexed — a re-ingestion can fail.
+    // It was processed again and failed.
     expect(shouldApplyStatus("indexed", "failed")).toBe(true)
+  })
+
+  it("accepts the start of a new run, which another tab may have asked for", () => {
+    expect(shouldApplyStatus("indexed", "parsing")).toBe(true)
+    expect(shouldApplyStatus("failed", "pending")).toBe(true)
+    expect(shouldApplyStatus("failed", "embedding")).toBe(false)
   })
 
   it("rejects a duplicate event (no change)", () => {
@@ -81,8 +62,7 @@ describe("shouldApplyStatus (Task 44 — no stale regression)", () => {
     expect(shouldApplyStatus("indexed", "indexed")).toBe(false)
   })
 
-  it("the spec's example: embedding displayed, stale parsing arrives → stay at embedding", () => {
-    // current = embedding, next = parsing
+  it("embedding displayed, stale parsing arrives → stay at embedding", () => {
     expect(shouldApplyStatus("embedding", "parsing")).toBe(false)
   })
 })

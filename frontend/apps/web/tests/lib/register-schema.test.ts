@@ -1,7 +1,3 @@
-/**
- * Register form schema validation (F2 Part 1).
- */
-
 import { describe, expect, it } from "vitest"
 
 import { registerSchema } from "@/lib/auth/register.schema"
@@ -11,7 +7,6 @@ const validBase = {
   email: "ada@cortex.dev",
   password: "TestPass123",
   confirm_password: "TestPass123",
-  accept_terms: true as const,
 }
 
 describe("register schema", () => {
@@ -75,8 +70,11 @@ describe("register schema", () => {
     expect(result.success).toBe(false)
   })
 
-  it("rejects when terms are not accepted", () => {
-    const result = registerSchema.safeParse({ ...validBase, accept_terms: false })
-    expect(result.success).toBe(false)
+  it("counts the maximum password length in bytes", () => {
+    const parse = (password: string) =>
+      registerSchema.safeParse({ ...validBase, password, confirm_password: password }).success
+    expect(parse(`Aa1${"x".repeat(69)}`)).toBe(true)
+    expect(parse(`Aa1${"x".repeat(70)}`)).toBe(false)
+    expect(parse(`Aa1${"é".repeat(35)}`)).toBe(false)
   })
 })

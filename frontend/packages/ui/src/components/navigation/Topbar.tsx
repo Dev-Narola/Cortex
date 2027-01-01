@@ -1,18 +1,4 @@
-/**
- * Topbar — the top chrome of the authenticated app.
- *
- * **F1 Part 3 (Task 27).** Sits above the page content,
- * pinned to the top. Houses the (mobile) menu toggle,
- * a breadcrumb slot, a search placeholder, a
- * notifications placeholder, and the user avatar.
- *
- * **Layout.** Three-column: left (toggle + breadcrumb),
- * centre (search), right (notifications + user menu).
- * Stacks on mobile.
- *
- * **No routing.** Slots are simple `<div>`s; the call
- * site wires each piece.
- */
+/** Topbar: the top chrome of the authenticated app. */
 
 import { type HTMLAttributes, forwardRef } from "react"
 
@@ -32,7 +18,7 @@ const Topbar = forwardRef<HTMLElement, TopbarProps>(
     <header
       ref={ref}
       className={cn(
-        "sticky top-0 z-30 flex h-14 w-full items-center gap-2 border-b border-border bg-background/80 px-4 backdrop-blur",
+        "sticky top-0 z-30 flex h-14 w-full items-center gap-2 border-b border-border bg-background px-4",
         className,
       )}
       {...props}

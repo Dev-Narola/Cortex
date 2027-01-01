@@ -1,63 +1,75 @@
-/**
- * DocumentsTable — the documents data table.
- *
- * **F3 Part 2 (Task 14).** Composes the F1
- * `Table` / `TableHeader` / `TableBody` / `TableRow`
- * / `TableCell` primitives. Rows come directly
- * from the backend (no client-side derivation).
- *
- * **Selection.** Reads + writes through
- * `useDocumentSelection()`. The row's "active"
- * visual is driven by `selectedId === row.id`.
- *
- * **Future.** When the WebSocket lands (Part 4)
- * the data flows through `useDocuments()` which
- * already invalidates on refetch — no change
- * needed here.
- */
+/** The documents, one per row. In a narrow space each row becomes two lines. */
 
 "use client"
 
-import type { ReactNode } from "react"
+import { type ReactNode, useState } from "react"
 
-import { Table, TableBody, TableHead, TableHeader, TableRow as UiTableRow } from "@cortex/ui"
+import { Skeleton, Table, TableBody, TableHead, TableHeader, TableRow } from "@cortex/ui"
 
+import { useCurrentUserRole } from "@/hooks/auth/useCurrentUserRole"
 import type { Document } from "@/services/documents"
 
 import { DocumentRow } from "./DocumentRow"
-import { useDocumentSelection } from "./DocumentSelectionProvider"
+import { useDocumentSelectionStore } from "./DocumentSelectionStore"
+import { ReprocessDocumentDialog } from "./actions/ReprocessDocumentDialog"
 
-export interface DocumentsTableProps {
-  documents: Document[]
-}
-
-export function DocumentsTable({ documents }: DocumentsTableProps): ReactNode {
-  const { selectedId, select, openDetail } = useDocumentSelection()
+export function DocumentsTable({ documents }: { documents: Document[] }): ReactNode {
+  const { selectedId, openDetail } = useDocumentSelectionStore()
+  // The API refuses a retry from viewers.
+  const canEdit = useCurrentUserRole() !== "viewer"
+  const [retrying, setRetrying] = useState<Document | null>(null)
 
   return (
-    <Table>
-      <TableHeader>
-        <UiTableRow>
-          <TableHead>Name</TableHead>
-          <TableHead>Status</TableHead>
-          <TableHead className="hidden @4xl:table-cell">Type</TableHead>
-          <TableHead className="hidden @2xl:table-cell">Added</TableHead>
-          <TableHead className="w-12">
-            <span className="sr-only">Actions</span>
-          </TableHead>
-        </UiTableRow>
-      </TableHeader>
-      <TableBody>
-        {documents.map((doc) => (
-          <DocumentRow
-            key={doc.id}
-            document={doc}
-            isSelected={doc.id === selectedId}
-            onSelect={select}
-            onOpenDetail={openDetail}
-          />
-        ))}
-      </TableBody>
-    </Table>
+    // The rows reach a little past the text, so that their hover colour has an edge around it.
+    <div className="@container -mx-3">
+      <Table className="block table-fixed @3xl:table">
+        <TableHeader className="hidden border-t-0 @3xl:table-header-group">
+          <TableRow>
+            <TableHead className="pl-3">Name</TableHead>
+            <TableHead className="w-52">Status</TableHead>
+            <TableHead className="w-32">Type</TableHead>
+            <TableHead className="w-36">Added</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody className="block @3xl:table-row-group">
+          {documents.map((doc) => (
+            <DocumentRow
+              key={doc.id}
+              document={doc}
+              isSelected={doc.id === selectedId}
+              onOpen={openDetail}
+              onRetry={canEdit ? setRetrying : undefined}
+            />
+          ))}
+        </TableBody>
+      </Table>
+
+      {retrying ? (
+        <ReprocessDocumentDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setRetrying(null)
+          }}
+          documentId={retrying.id}
+          documentTitle={retrying.title}
+          retry
+        />
+      ) : null}
+    </div>
+  )
+}
+
+/** The shape of the table while the list loads. */
+export function DocumentsTableSkeleton(): ReactNode {
+  return (
+    <output className="block divide-y divide-divider border-t border-foreground" aria-live="polite">
+      <span className="sr-only">Loading documents…</span>
+      {["w-64", "w-48", "w-72", "w-56", "w-40", "w-60"].map((width) => (
+        <div key={width} className="flex h-[3.25rem] items-center justify-between gap-6">
+          <Skeleton size={`h-4 ${width}`} className="max-w-[60%]" />
+          <Skeleton size="h-3 w-24" />
+        </div>
+      ))}
+    </output>
   )
 }

@@ -1,23 +1,4 @@
-/**
- * InviteMemberModal — F7 Part 1.
- *
- * Tests the invite-by-email flow contract:
- *   - Modal opens / closes via the controlled `open` prop.
- *   - RHF + Zod: empty + invalid email produce an
- *     inline error (no submit).
- *   - Valid email + role: POST /users/invite fires
- *     with the expected payload (Task 42).
- *   - Success: toast + modal close (Task 43).
- *   - 409: inline error on the email field (Task 29).
- *   - Submitting: button reads "Creating…" and is
- *     disabled (Tasks 14, 35).
- *
- * The api-client is mocked at the seam (Task 42).
- * The Toaster is mounted so the success toast has
- * somewhere to render (the test doesn't assert on
- * its DOM; it only checks the api-client was called
- * + the modal closed).
- */
+/** The dialog that invites a person: the form, then the link. */
 
 import { ApiError } from "@cortex/api-client"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
@@ -45,12 +26,8 @@ function makeWrapper() {
   )
 }
 
-function Harness({ onClose }: { onClose?: () => void }) {
-  return (
-    <div>
-      <InviteMemberModal open onOpenChange={() => {}} onClose={onClose} />
-    </div>
-  )
+function Harness({ onOpenChange = () => {} }: { onOpenChange?: (open: boolean) => void }) {
+  return <InviteMemberModal open onOpenChange={onOpenChange} />
 }
 
 beforeEach(() => {
@@ -68,7 +45,7 @@ describe("InviteMemberModal", () => {
     expect(screen.getByTestId("invite-email-input")).toBeInTheDocument()
   })
 
-  it("shows an inline error when the email is empty (Task 41)", async () => {
+  it("shows an inline error when the email is empty", async () => {
     render(<Harness />, { wrapper: makeWrapper() })
     fireEvent.click(screen.getByTestId("invite-submit"))
     expect(
@@ -77,7 +54,7 @@ describe("InviteMemberModal", () => {
     expect(postMock).not.toHaveBeenCalled()
   })
 
-  it("shows an inline error when the email is malformed (Task 41)", async () => {
+  it("shows an inline error when the email is malformed", async () => {
     const user = userEvent.setup()
     render(<Harness />, { wrapper: makeWrapper() })
     const input = screen.getByTestId("invite-email-input")
@@ -89,7 +66,7 @@ describe("InviteMemberModal", () => {
     expect(postMock).not.toHaveBeenCalled()
   })
 
-  it("calls POST /users/invite with the email + role (Task 42)", async () => {
+  it("calls POST /users/invite with the email + role", async () => {
     const user = userEvent.setup()
     postMock.mockResolvedValueOnce({
       email: "teammate@example.com",
@@ -99,20 +76,17 @@ describe("InviteMemberModal", () => {
     })
     render(<Harness />, { wrapper: makeWrapper() })
     await user.type(screen.getByTestId("invite-email-input"), "teammate@example.com")
-    // Role defaults to "member" per the schema;
-    // the submit still goes through.
     fireEvent.click(screen.getByTestId("invite-submit"))
     await waitFor(() => {
-      expect(postMock).toHaveBeenCalledWith(
-        "/api/v1/users/invite",
-        { email: "teammate@example.com", role: "member" },
-        expect.objectContaining({}),
-      )
+      expect(postMock).toHaveBeenCalledWith("/api/v1/users/invite", {
+        email: "teammate@example.com",
+        role: "member",
+      })
     })
   })
 
   it("shows a shareable accept link with the real expiry, then closes on Done", async () => {
-    const onClose = vi.fn()
+    const onOpenChange = vi.fn()
     const user = userEvent.setup()
     postMock.mockResolvedValueOnce({
       email: "teammate@example.com",
@@ -120,18 +94,19 @@ describe("InviteMemberModal", () => {
       invite_token: "tok_abc123456789",
       expires_in: 172800,
     })
-    render(<Harness onClose={onClose} />, { wrapper: makeWrapper() })
+    render(<Harness onOpenChange={onOpenChange} />, { wrapper: makeWrapper() })
     await user.type(screen.getByTestId("invite-email-input"), "teammate@example.com")
     fireEvent.click(screen.getByTestId("invite-submit"))
-    const link = (await screen.findByLabelText("Invitation link")) as HTMLInputElement
-    expect(link.value).toBe(`${window.location.origin}/accept-invite?token=tok_abc123456789`)
+    expect(await screen.findByRole("group", { name: "Invitation link" })).toHaveTextContent(
+      `${window.location.origin}/accept-invite?token=tok_abc123456789`,
+    )
     expect(screen.getByTestId("invite-link")).toHaveTextContent(/expires in 48 hours/i)
-    expect(onClose).not.toHaveBeenCalled()
+    expect(onOpenChange).not.toHaveBeenCalled()
     await user.click(screen.getByRole("button", { name: "Done" }))
-    expect(onClose).toHaveBeenCalled()
+    expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
-  it("binds 409 to the email field as an inline error (Task 29)", async () => {
+  it("binds 409 to the email field as an inline error", async () => {
     const user = userEvent.setup()
     postMock.mockRejectedValueOnce(new ApiError(409, { message: "Already a member" }))
     render(<Harness />, { wrapper: makeWrapper() })
@@ -142,10 +117,8 @@ describe("InviteMemberModal", () => {
     ).toHaveTextContent(/already a member/i)
   })
 
-  it("shows 'Creating…' + disables the submit while in flight (Tasks 14, 35)", async () => {
+  it("shows 'Creating…' + disables the submit while in flight", async () => {
     const user = userEvent.setup()
-    // A promise we never resolve on this test —
-    // the modal stays in the "submitting" state.
     postMock.mockImplementationOnce(() => new Promise(() => {}))
     render(<Harness />, { wrapper: makeWrapper() })
     await user.type(screen.getByTestId("invite-email-input"), "teammate@example.com")
@@ -156,7 +129,7 @@ describe("InviteMemberModal", () => {
     expect(screen.getByTestId("invite-submit")).toBeDisabled()
   })
 
-  it("preserves the form values on a recoverable 4xx error (Task 30)", async () => {
+  it("preserves the form values on a recoverable 4xx error", async () => {
     const user = userEvent.setup()
     postMock.mockRejectedValueOnce(new ApiError(422, { message: "Invalid email" }))
     render(<Harness />, { wrapper: makeWrapper() })
@@ -164,8 +137,6 @@ describe("InviteMemberModal", () => {
     await user.type(input, "bad@")
     fireEvent.click(screen.getByTestId("invite-submit"))
     await screen.findByTestId("invite-email-error", {}, { timeout: 2000 })
-    // The email is still in the field — the user
-    // can correct and retry without re-typing.
     expect(input.value).toBe("bad@")
   })
 })

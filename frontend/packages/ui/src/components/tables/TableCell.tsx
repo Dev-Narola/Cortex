@@ -1,16 +1,4 @@
-/**
- * TableCell — `<th>` and `<td>` in one.
- *
- * **F1 Part 3 (Task 26).** Defaults to `<td>`. Pass
- * `head` to render a `<th>` with the muted header
- * typography baked in.
- *
- * **Padding axis.** `sm | md` — `sm` is for dense tables
- * (audit logs, conversation lists). Default `md`.
- *
- * **Align axis.** `left | center | right` — numeric
- * columns on a finance / usage screen get `right`.
- */
+/** TableCell: `<th>` and `<td>` in one. */
 
 import { type HTMLAttributes, forwardRef } from "react"
 
@@ -49,7 +37,7 @@ const TableCell = forwardRef<HTMLTableCellElement, TableCellProps>(
       PADDING[padding],
       ALIGN[align],
       isHeader
-        ? "text-xs font-semibold uppercase tracking-wider text-muted-foreground"
+        ? "whitespace-nowrap text-xs font-medium text-muted-foreground"
         : "text-sm text-foreground",
       className,
     )

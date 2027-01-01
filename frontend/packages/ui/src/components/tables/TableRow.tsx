@@ -1,20 +1,4 @@
-/**
- * TableRow — semantic `<tr>` with selection + interactive
- * states.
- *
- * **F1 Part 3 (Task 26).** Maps directly to the native
- * `<tr>`. Adds the hover/selected/data-state visual
- * layers the design system uses everywhere (matching the
- * Card system).
- *
- * **States.** `default | selected | disabled | loading`.
- * `selected` paints a left border in the brand colour
- * (matching `<Card state="selected">`).
- *
- * **Interactive.** Pass `interactive` for click-to-open
- * rows (the agent list, the document picker). Adds a
- * hover surface and `cursor-pointer`.
- */
+/** TableRow: semantic `<tr>` with selection + interactive states. */
 
 import { type HTMLAttributes, forwardRef } from "react"
 

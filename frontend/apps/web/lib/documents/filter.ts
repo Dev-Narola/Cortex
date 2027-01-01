@@ -1,9 +1,6 @@
 /**
- * Client-side narrowing for the documents table.
- *
- * The list API has no name search or sort (it returns newest first, filtered
- * by an exact status), so the table loads up to 200 documents and narrows
- * them here. "Processing" groups every in-flight stage.
+ * Search, filter and sort for the documents table. The list API only filters by one exact
+ * status, so the page loads up to 200 documents and does the rest here.
  */
 
 import { type DocumentStatus, isInFlight } from "./status"

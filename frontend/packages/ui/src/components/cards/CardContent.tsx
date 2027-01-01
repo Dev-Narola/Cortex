@@ -1,13 +1,4 @@
-/**
- * CardContent — the main body of a card.
- *
- * Sits between `<CardHeader>` and `<CardFooter>`. No default
- * padding; the parent `Card` owns the outer padding. This lets
- * the content fill the full surface when `Card` is `padding="none"`.
- *
- * **Used by.** Document card body (text preview), agent card
- * (status + metadata), settings panel (form fields).
- */
+/** CardContent: the main body of a card. */
 
 import { type HTMLAttributes, forwardRef } from "react"
 

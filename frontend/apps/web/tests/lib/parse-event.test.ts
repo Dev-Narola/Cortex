@@ -1,12 +1,3 @@
-/**
- * WebSocket event parser — F3 Part 4 (Task 35).
- *
- * The parser is the single boundary between
- * "raw bytes from the network" and "typed
- * events for the rest of the app". It must
- * reject malformed input without throwing.
- */
-
 import { describe, expect, it } from "vitest"
 
 import { parseIngestionEvent } from "@/lib/websocket/parseEvent"
@@ -41,21 +32,6 @@ describe("parseIngestionEvent", () => {
       document_id: "x",
       status: "indexed",
       timestamp: undefined,
-    })
-  })
-
-  it("parses an ingestion.detail event", () => {
-    const event = parseIngestionEvent(
-      JSON.stringify({
-        type: "ingestion.detail",
-        document_id: "x",
-        detail: { chunk_count: 42, embedding_count: 42 },
-      }),
-    )
-    expect(event).toEqual({
-      type: "ingestion.detail",
-      document_id: "x",
-      detail: { chunk_count: 42, embedding_count: 42 },
     })
   })
 

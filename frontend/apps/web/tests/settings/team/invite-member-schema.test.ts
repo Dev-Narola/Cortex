@@ -1,14 +1,4 @@
-/**
- * invite-member-schema — F7 Part 1.
- *
- * Pins the Zod validation contract:
- *   - email is required + valid email format
- *   - role is one of admin / member / viewer
- *   - `owner` is deliberately NOT in the invite
- *     selector (per the PRD — owner is set at tenant
- *     creation, not through the invite form)
- *   - whitespace-only email is rejected
- */
+/** An invitation: a valid email and a role, but never owner. */
 
 import { describe, expect, it } from "vitest"
 
@@ -17,7 +7,7 @@ import {
   inviteMemberSchema,
 } from "@/components/settings/team/invite-member-schema"
 
-describe("inviteMemberSchema (F7 Part 1 Task 22-24)", () => {
+describe("inviteMemberSchema", () => {
   it("accepts a valid email + role", () => {
     const result = inviteMemberSchema.safeParse({
       email: "ada@example.com",
@@ -55,8 +45,6 @@ describe("inviteMemberSchema (F7 Part 1 Task 22-24)", () => {
   it("rejects an unknown role", () => {
     const result = inviteMemberSchema.safeParse({
       email: "ada@example.com",
-      // Intentional cast: the schema is the
-      // source of truth on what's accepted.
       role: "owner" as never,
     })
     expect(result.success).toBe(false)

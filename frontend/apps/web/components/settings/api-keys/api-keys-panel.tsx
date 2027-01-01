@@ -1,326 +1,136 @@
-/**
- * ApiKeysPanel — the Settings → API Keys screen.
- *
- * **F7 Part 2 (Tasks 4, 12, 13, 14, 15, 22, 23, 24,
- * 25, 27, 28, 29, 30, 31, 32, 33).** The composition
- * root for the API Keys tab. It owns:
- *   - the panel header (title + Generate New Key
- *     top-right per the spec's primary-action
- *     convention)
- *   - the key list (table or empty state)
- *   - the loading / error / retry path
- *   - the generate modal (open / close)
- *   - the **one-time reveal modal** that holds
- *     the raw key in transient state
- *   - the revoke confirm dialog
- *   - the permission-aware generate + revoke
- *     actions
- *
- * **One-time secret lifecycle.** This component
- * is the **only** place in the app that holds the
- * raw API key outside the network response. The
- * `revealedKey` (a `useState`) holds the
- * `ApiKeyCreated` returned by the create
- * mutation. When the user closes the reveal
- * (or navigates away), the state is cleared.
- * The raw key never enters:
- *   - TanStack Query cache (the `useCreateApiKey`
- *     mutation does not write `raw_key` to the
- *     query cache)
- *   - localStorage / sessionStorage
- *   - URL / route params
- *   - persistent Zustand stores
- *
- * **Permission model.** Per the backend's
- * `require_admin` guard (verified against
- * `Cortex/src/identity/interface/rest/routes.py`):
- *   - `owner` + `admin` → can generate AND
- *     revoke. The Generate button is visible;
- *     the Revoke menu is visible on every active
- *     row.
- *   - `member` + `viewer` → can list (the
- *     backend's `require_member` guard allows
- *     reads). The Generate button is hidden and
- *     the Revoke menu is hidden.
- *
- * The UI gate is a UX layer; the backend is the
- * source of truth. A non-admin caller would get
- * a 403 from a direct API call regardless of
- * what the UI does.
- */
+/** The API keys of the workspace: what each may do, when it was used, and how to end it. */
+
 "use client"
 
-import { useCallback, useState } from "react"
+import { useState } from "react"
 
 import {
+  Badge,
   Button,
-  Card,
-  CardContent,
   EmptyState,
-  ErrorState,
-  Icon,
-  Skeleton,
+  PageHeader,
   Table,
   TableBody,
   TableCell,
+  TableHead,
   TableHeader,
   TableRow,
 } from "@cortex/ui"
 
-import { useApiKeys, useRevokeApiKey } from "@/hooks/api-keys"
-import { useAuthStore } from "@/lib/auth/store"
-import type { ApiKey, ApiKeyCreated } from "@/services/api-keys"
+import { useApiKeys } from "@/hooks/api-keys"
+import { useCurrentUserRole } from "@/hooks/auth/useCurrentUserRole"
+import { formatDate, formatRelative } from "@/lib/utils/format"
+import type { ApiKey } from "@/services/api-keys"
 
-import { SectionHeader } from "../section-header"
-import { ApiKeyReveal } from "./api-key-reveal"
-import { ApiKeyRow } from "./api-key-row"
+import { LoadError, RowsSkeleton } from "../load-states"
 import { GenerateApiKeyModal } from "./generate-api-key-modal"
 import { RevokeApiKeyConfirm } from "./revoke-api-key-confirm"
 
-/**
- * Roles that can mutate API keys. Mirrors the
- * backend's `require_admin` dependency. The list
- * endpoint uses `require_member` (any role), so
- * the list is always rendered.
- */
-const ADMIN_ROLES: ReadonlyArray<string> = ["owner", "admin"] as const
-
-function canMutate(role: string | undefined): boolean {
-  if (!role) return false
-  return ADMIN_ROLES.includes(role)
+/** The scopes of a key in words. */
+function accessOf(scopes: ReadonlyArray<string>): string {
+  const read = scopes.includes("documents:read")
+  const write = scopes.includes("documents:write")
+  if (read && write) return "Read and change documents"
+  if (read) return "Read documents"
+  if (write) return "Change documents"
+  return "Nothing"
 }
 
 export function ApiKeysPanel() {
-  const currentUser = useAuthStore((s) => s.user)
-  const userIsAdmin = canMutate(currentUser?.role)
-
-  const { data, isLoading, isError, error, refetch } = useApiKeys()
-  const revokeMutation = useRevokeApiKey()
-  const [generateOpen, setGenerateOpen] = useState(false)
-  // The one-time raw key lives here, and only
-  // here. When the reveal closes, the parent
-  // sets this to `null` and the raw key is
-  // dropped from memory.
-  const [revealedKey, setRevealedKey] = useState<ApiKeyCreated | null>(null)
-  const [revokeTarget, setRevokeTarget] = useState<ApiKey | null>(null)
-  // The confirm dialog's local error surface —
-  // mutation errors land here (and are cleared
-  // by the user via "Dismiss" or a fresh
-  // open).
-  const [revokeError, setRevokeError] = useState<string | null>(null)
-
-  const openGenerate = useCallback(() => setGenerateOpen(true), [])
-
-  const handleCreated = useCallback((created: ApiKeyCreated) => {
-    // Close the generate modal + open the
-    // reveal with the raw key. The raw key
-    // lives in `revealedKey` only as long as
-    // the reveal is open.
-    setGenerateOpen(false)
-    setRevealedKey(created)
-  }, [])
-
-  const closeReveal = useCallback(() => {
-    // The one-time boundary. The raw key is
-    // gone the instant this fires.
-    setRevealedKey(null)
-  }, [])
-
-  const requestRevoke = useCallback((apiKey: ApiKey) => {
-    setRevokeError(null)
-    setRevokeTarget(apiKey)
-  }, [])
-
-  const closeRevoke = useCallback(() => {
-    if (revokeMutation.isPending) return
-    setRevokeTarget(null)
-    setRevokeError(null)
-  }, [revokeMutation.isPending])
-
-  const handleConfirmRevoke = useCallback(async () => {
-    if (!revokeTarget) return
-    setRevokeError(null)
-    try {
-      await revokeMutation.mutateAsync({ id: revokeTarget.id })
-      setRevokeTarget(null)
-    } catch (err) {
-      setRevokeError(
-        err && typeof err === "object" && "message" in err
-          ? String((err as { message?: unknown }).message ?? "Failed to revoke the API key.")
-          : "Failed to revoke the API key.",
-      )
-    }
-  }, [revokeTarget, revokeMutation])
-
-  const keys = data ?? []
+  const role = useCurrentUserRole()
+  const mayManage = role === "owner" || role === "admin"
+  const { data, isLoading, isLoadingError, error, refetch } = useApiKeys()
+  const [createOpen, setCreateOpen] = useState(false)
+  const [revoking, setRevoking] = useState<ApiKey | null>(null)
 
   return (
-    <section data-testid="api-keys-panel" className="space-y-4">
-      <SectionHeader
-        title="API Keys"
-        description="Create and revoke API keys for connecting external tools to your Cortex workspace. The full key is shown exactly once at creation."
+    <div data-testid="api-keys-panel" className="space-y-8">
+      <PageHeader
+        title="API keys"
+        description="A key lets a program or an AI client work with the documents of this workspace."
         actions={
-          userIsAdmin ? (
-            <Button
-              type="button"
-              variant="default"
-              size="sm"
-              onClick={openGenerate}
-              data-testid="api-keys-generate-button"
-            >
-              <Icon name="KeyRound" className="h-3.5 w-3.5" />
-              <span>Generate New Key</span>
+          mayManage ? (
+            <Button onClick={() => setCreateOpen(true)} data-testid="api-keys-generate-button">
+              Create key
             </Button>
           ) : undefined
         }
       />
-      <Card radius="xl">
-        <CardContent className="space-y-4 p-0 sm:p-1">
-          {isLoading ? <ApiKeysPanelSkeleton /> : null}
 
-          {!isLoading && isError ? (
-            <ErrorState
-              title="Unable to load API keys"
-              description="We couldn't reach the API-keys service. Check your connection and try again."
-              retryLabel="Retry"
-              onRetry={() => {
-                void refetch()
-              }}
-              code={
-                error && "status" in error
-                  ? String((error as { status?: number }).status ?? "")
-                  : undefined
-              }
-            />
-          ) : null}
+      {isLoadingError ? (
+        <LoadError
+          what="the API keys"
+          error={error}
+          onRetry={refetch}
+          forbidden="Members, admins and owners can. Ask an admin for another role if you need it."
+        />
+      ) : isLoading || !data ? (
+        <RowsSkeleton what="API keys" data-testid="api-keys-panel-skeleton" />
+      ) : data.length === 0 ? (
+        <EmptyState
+          icon="KeyRound"
+          title="No API keys yet"
+          description={
+            mayManage
+              ? "Create one to use Cortex from a program, or from an AI client over MCP."
+              : "An owner or admin can create one."
+          }
+          actionLabel={mayManage ? "Create key" : undefined}
+          onAction={() => setCreateOpen(true)}
+          data-testid="api-keys-panel-empty"
+        />
+      ) : (
+        <Table data-testid="api-keys-table">
+          <TableHeader>
+            <TableRow>
+              <TableHead className="pl-0">Name</TableHead>
+              <TableHead className="hidden sm:table-cell">May do</TableHead>
+              <TableHead>Last used</TableHead>
+              <TableHead className="hidden md:table-cell">Created</TableHead>
+              <TableHead className="pr-0">
+                <span className="sr-only">Actions</span>
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {data.map((key) => (
+              <TableRow key={key.id} data-testid={`api-key-row-${key.id}`}>
+                <TableCell className="min-w-32 pl-0">
+                  <p className="font-medium [overflow-wrap:anywhere]">{key.name}</p>
+                  <p className="text-xs text-muted-foreground sm:hidden">{accessOf(key.scopes)}</p>
+                </TableCell>
+                <TableCell className="hidden sm:table-cell">{accessOf(key.scopes)}</TableCell>
+                <TableCell className="whitespace-nowrap text-muted-foreground">
+                  {key.last_used_at ? formatRelative(key.last_used_at) : "Never"}
+                </TableCell>
+                <TableCell className="tabular hidden whitespace-nowrap text-muted-foreground md:table-cell">
+                  {formatDate(key.created_at)}
+                </TableCell>
+                <TableCell align="right" className="pr-0">
+                  {key.revoked_at ? (
+                    <Badge data-testid={`api-key-status-${key.id}`}>Revoked</Badge>
+                  ) : mayManage ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setRevoking(key)}
+                      aria-label={`Revoke ${key.name}`}
+                      data-testid={`api-key-revoke-${key.id}`}
+                    >
+                      Revoke
+                    </Button>
+                  ) : null}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
 
-          {!isLoading && !isError ? (
-            keys.length === 0 ? (
-              <ApiKeysPanelEmpty canGenerate={userIsAdmin} onGenerate={openGenerate} />
-            ) : (
-              <ApiKeyList
-                keys={keys}
-                canRevoke={userIsAdmin}
-                confirmingKeyId={revokeTarget?.id ?? null}
-                onRequestRevoke={requestRevoke}
-              />
-            )
-          ) : null}
-
-          {revokeError ? (
-            <div
-              role="alert"
-              data-testid="api-keys-revoke-error"
-              className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
-            >
-              <div className="flex items-center justify-between gap-3">
-                <span>{revokeError}</span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setRevokeError(null)}
-                  className="text-destructive"
-                  data-testid="api-keys-revoke-error-dismiss"
-                >
-                  Dismiss
-                </Button>
-              </div>
-            </div>
-          ) : null}
-        </CardContent>
-      </Card>
-
-      <GenerateApiKeyModal
-        open={generateOpen}
-        onOpenChange={setGenerateOpen}
-        onCreated={handleCreated}
-      />
-
-      <ApiKeyReveal open={revealedKey !== null} created={revealedKey} onClose={closeReveal} />
-
-      <RevokeApiKeyConfirm
-        open={revokeTarget !== null}
-        onOpenChange={(next) => {
-          if (!next) closeRevoke()
-        }}
-        keyName={revokeTarget?.name ?? null}
-        pending={revokeMutation.isPending}
-        onConfirm={handleConfirmRevoke}
-      />
-    </section>
-  )
-}
-
-function ApiKeysPanelSkeleton() {
-  return (
-    <output
-      data-testid="api-keys-panel-skeleton"
-      className="block space-y-2"
-      aria-label="Loading API keys"
-    >
-      <Skeleton className="h-10 w-full" />
-      <Skeleton className="h-10 w-full" />
-      <Skeleton className="h-10 w-full" />
-    </output>
-  )
-}
-
-function ApiKeysPanelEmpty({
-  canGenerate,
-  onGenerate,
-}: {
-  canGenerate: boolean
-  onGenerate: () => void
-}) {
-  return (
-    <EmptyState
-      icon="KeyRound"
-      title="No API keys yet"
-      description="Create an API key to connect external tools and services to Cortex."
-      actionLabel={canGenerate ? "Generate New Key" : undefined}
-      onAction={canGenerate ? onGenerate : undefined}
-      data-testid="api-keys-panel-empty"
-    />
-  )
-}
-
-function ApiKeyList({
-  keys,
-  canRevoke,
-  confirmingKeyId,
-  onRequestRevoke,
-}: {
-  keys: ReadonlyArray<ApiKey>
-  canRevoke: boolean
-  confirmingKeyId: string | null
-  onRequestRevoke: (apiKey: ApiKey) => void
-}) {
-  return (
-    <Table data-testid="api-keys-table">
-      <TableHeader>
-        <TableRow>
-          <TableCell tag="th">Name</TableCell>
-          <TableCell tag="th">Key</TableCell>
-          <TableCell tag="th">Created</TableCell>
-          <TableCell tag="th">Last Used</TableCell>
-          <TableCell tag="th">Status</TableCell>
-          <TableCell tag="th" align="right">
-            <span className="sr-only">Actions</span>
-          </TableCell>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {keys.map((apiKey) => (
-          <ApiKeyRow
-            key={apiKey.id}
-            apiKey={apiKey}
-            canRevoke={canRevoke}
-            confirmingRevoke={confirmingKeyId === apiKey.id}
-            onRequestRevoke={onRequestRevoke}
-          />
-        ))}
-      </TableBody>
-    </Table>
+      <GenerateApiKeyModal open={createOpen} onOpenChange={setCreateOpen} />
+      {revoking ? (
+        <RevokeApiKeyConfirm apiKey={revoking} onClose={() => setRevoking(null)} />
+      ) : null}
+    </div>
   )
 }

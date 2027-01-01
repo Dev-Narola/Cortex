@@ -1,7 +1,3 @@
-/**
- * Select — barrel.
- */
-
 export {
   Select,
   SelectContent,

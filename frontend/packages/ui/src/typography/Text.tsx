@@ -1,23 +1,11 @@
-/**
- * Text — semantic body copy primitive.
- *
- * **F1 scope (Task 8).** Renders as `<p>` by default; switch to
- * `<span>` via the `as` prop for inline copy. The `tone` axis
- * covers the three body-voice treatments called out in the
- * design system: default (primary), muted (secondary), and
- * inverse (on dark surfaces).
- *
- * **Use everywhere instead of `<p className="text-sm
- * text-muted-foreground">`.** Keeps the type hierarchy
- * centralised and lets the design system change one place.
- */
+/** Text: semantic body copy primitive. */
 
 import { type VariantProps, cva } from "class-variance-authority"
 import { type HTMLAttributes, createElement, forwardRef } from "react"
 
 import { cn } from "../utils/cn"
 
-const textVariants = cva("font-sans text-foreground", {
+const textVariants = cva("text-foreground", {
   variants: {
     size: {
       xs: "text-xs",
@@ -29,8 +17,6 @@ const textVariants = cva("font-sans text-foreground", {
     tone: {
       default: "text-foreground",
       muted: "text-muted-foreground",
-      inverse: "text-gray-50",
-      accent: "text-ember-600",
       success: "text-success",
       warning: "text-warning",
       destructive: "text-destructive",
@@ -70,4 +56,4 @@ const Text = forwardRef<HTMLElement, TextProps>(
 )
 Text.displayName = "Text"
 
-export { Text, textVariants }
+export { Text }

@@ -1,29 +1,10 @@
-# `@cortex/config`
+# @cortex/config
 
-Reusable environment + endpoint configuration shared across every
-Cortex frontend app. React-free, safe to import from server or client.
+The settings of the web app.
 
-## What lives here
+- `src/env.ts`: `publicEnv`, the three `NEXT_PUBLIC_*` values. They are checked with Zod when the app loads, so a wrong address fails at once with a clear message.
+- `src/api.ts`: `apiConfig`, the base address and the few API paths that more than one file needs. Other paths are in `apps/web/services`.
 
-- `src/env.ts` — Zod-validated public + server env schemas. The
-  `publicEnv` object is safe to read in the browser.
-- `src/api.ts` — typed endpoint registry. Single source of truth for
-  every path the client calls, so a refactor can't quietly break
-  callers.
-- `src/index.ts` — public re-exports.
+To add a value, write it in `env.ts` **two times**: in the schema and in the list below it. Next.js puts each value into the code at build time and only finds names that are written out.
 
-## What does NOT live here
-
-- React, hooks, stores, providers.
-- Network code (`@cortex/api-client` owns that).
-- UI tokens (`@cortex/ui` owns those).
-
-## Consumption
-
-```ts
-import { publicEnv, apiConfig } from "@cortex/config";
-```
-
-Adding a new env var? Add the Zod entry to `env.ts` first. Adding a
-new endpoint? Add it to `api.ts` first. Both must exist before the
-caller can use them — that's the point.
+Everything here can be read by any visitor. Never add a secret.

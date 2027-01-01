@@ -1,10 +1,6 @@
 /**
- * DocumentToolbar — the row above the documents table.
- *
- * Title + count (with the live ingestion indicator), then the working
- * controls: name search, status filter pills, sort, Upload. The page owns the
- * state and narrows the loaded list with `filterDocuments` (the list API has
- * no search or sort), so every control here changes what the table shows.
+ * Status filter, name search and sort above the documents table. The list API has no search
+ * and no sort, so the page narrows the loaded documents itself.
  */
 
 "use client"
@@ -20,18 +16,17 @@ import {
   DropdownMenuTrigger,
   Icon,
   Input,
-  TableToolbar,
   cn,
 } from "@cortex/ui"
 
 import type { DocumentSort, DocumentStatusFilter } from "@/lib/documents/filter"
 
-const STATUS_OPTIONS: { value: DocumentStatusFilter; label: string }[] = [
-  { value: "all", label: "All" },
-  { value: "indexed", label: "Indexed" },
-  { value: "processing", label: "Processing" },
-  { value: "failed", label: "Failed" },
-]
+const STATUS_LABEL: Record<DocumentStatusFilter, string> = {
+  all: "All",
+  indexed: "Indexed",
+  processing: "Processing",
+  failed: "Failed",
+}
 
 const SORT_LABEL: Record<DocumentSort, string> = {
   newest: "Newest first",
@@ -40,122 +35,88 @@ const SORT_LABEL: Record<DocumentSort, string> = {
 }
 
 export interface DocumentToolbarProps {
-  /** Total count for the description line ("N documents"). */
-  total: number
-  /** True while the initial load is in flight. */
-  loading: boolean
-  /** Upload button click — opens the modal. */
-  onUpload: () => void
-  query?: string
-  onQueryChange?: (query: string) => void
-  status?: DocumentStatusFilter
-  onStatusChange?: (status: DocumentStatusFilter) => void
-  /** Per-filter counts over the loaded documents, shown on the pills. */
-  statusCounts?: Partial<Record<DocumentStatusFilter, number>>
-  sort?: DocumentSort
-  onSortChange?: (sort: DocumentSort) => void
-  /** Live ingestion indicator, rendered next to the count. */
-  connectionSlot?: ReactNode
+  query: string
+  onQueryChange: (query: string) => void
+  status: DocumentStatusFilter
+  onStatusChange: (status: DocumentStatusFilter) => void
+  /** Number of loaded documents per filter. */
+  counts: Record<DocumentStatusFilter, number>
+  sort: DocumentSort
+  onSortChange: (sort: DocumentSort) => void
 }
 
 export function DocumentToolbar({
-  total,
-  loading,
-  onUpload,
-  query = "",
+  query,
   onQueryChange,
-  status = "all",
+  status,
   onStatusChange,
-  statusCounts,
-  sort = "newest",
+  counts,
+  sort,
   onSortChange,
-  connectionSlot,
 }: DocumentToolbarProps): ReactNode {
   return (
-    <div className="border-y border-border">
-      <TableToolbar
-        className="border-b-0 px-4 pb-3 sm:px-6 lg:px-10"
-        title="All documents"
-        description={
-          <span className="flex items-center gap-2">
-            <span>
-              {loading ? "Loading…" : `${total} ${total === 1 ? "document" : "documents"}`}
-            </span>
-            {connectionSlot}
-          </span>
-        }
-        actions={
-          <Button size="sm" onClick={onUpload} aria-label="Upload documents">
-            <Icon name="Upload" className="h-3.5 w-3.5" />
-            <span>Upload</span>
-          </Button>
-        }
-      />
-      <div className="flex flex-col gap-3 px-4 pb-4 sm:px-6 lg:flex-row lg:items-center lg:px-10">
-        <div className="relative lg:w-64">
-          <Icon
-            name="Search"
-            className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-faint"
-          />
-          <Input
-            type="search"
-            placeholder="Search by name…"
-            value={query}
-            onChange={(e) => onQueryChange?.(e.target.value)}
-            aria-label="Search documents"
-            className="h-9 rounded-full pl-8 text-sm"
-          />
-        </div>
-        <fieldset className="flex min-w-0 flex-wrap items-center gap-1.5">
-          <legend className="sr-only">Filter by status</legend>
-          {STATUS_OPTIONS.map((o) => {
-            const active = status === o.value
-            const count = statusCounts?.[o.value]
-            return (
-              <button
-                key={o.value}
-                type="button"
-                aria-pressed={active}
-                onClick={() => onStatusChange?.(o.value)}
-                className={cn(
-                  "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors duration-fast",
-                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  active
-                    ? "border-foreground bg-foreground text-background"
-                    : "border-border bg-card text-muted-foreground hover:border-border-strong hover:text-foreground",
-                )}
-              >
-                {o.label}
-                {count !== undefined ? (
-                  <span className={cn("tabular", active ? "text-background/70" : "text-faint")}>
-                    {count}
-                  </span>
-                ) : null}
-              </button>
-            )
-          })}
-        </fieldset>
+    <div className="flex flex-col gap-x-6 gap-y-3 border-b border-foreground lg:flex-row-reverse lg:items-end lg:justify-between">
+      <div className="flex items-center gap-2 lg:pb-2">
+        <Input
+          type="search"
+          prefix={<Icon name="Search" size="sm" tone="muted" />}
+          placeholder="Search by name"
+          value={query}
+          onChange={(e) => onQueryChange(e.target.value)}
+          aria-label="Search documents"
+          className="h-9 min-w-0 flex-1 lg:w-64 lg:flex-none"
+        />
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="outline" size="sm" className="lg:ml-auto" aria-label="Sort documents">
-              <Icon name="ArrowUpDown" className="h-3.5 w-3.5" />
-              <span>{SORT_LABEL[sort]}</span>
+            <Button variant="outline" aria-label={`Sort documents: ${SORT_LABEL[sort]}`}>
+              {SORT_LABEL[sort]}
+              <Icon name="ChevronDown" tone="muted" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-44">
             <DropdownMenuRadioGroup
               value={sort}
-              onValueChange={(v) => onSortChange?.(v as DocumentSort)}
+              onValueChange={(v) => onSortChange(v as DocumentSort)}
             >
-              {(Object.keys(SORT_LABEL) as DocumentSort[]).map((k) => (
-                <DropdownMenuRadioItem key={k} value={k}>
-                  {SORT_LABEL[k]}
+              {Object.entries(SORT_LABEL).map(([value, label]) => (
+                <DropdownMenuRadioItem key={value} value={value}>
+                  {label}
                 </DropdownMenuRadioItem>
               ))}
             </DropdownMenuRadioGroup>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
+
+      {/* Looks like tabs, but filters one list: toggle buttons, not a tablist. */}
+      <fieldset className="-mb-px flex min-w-0 items-center gap-5 overflow-x-auto overflow-y-hidden">
+        <legend className="sr-only">Filter by status</legend>
+        {(Object.keys(STATUS_LABEL) as DocumentStatusFilter[]).map((value) => (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={status === value}
+            onClick={() => onStatusChange(value)}
+            className={cn(
+              "inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap border-b-2 py-2.5 text-sm font-medium transition-colors duration-fast [@media(pointer:coarse)]:min-h-11",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              status === value
+                ? "border-primary text-foreground"
+                : "border-transparent text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {STATUS_LABEL[value]}
+            <span
+              className={cn(
+                "tabular text-xs font-normal",
+                value === "failed" && counts.failed > 0 ? "text-error" : "text-faint",
+              )}
+            >
+              {counts[value]}
+            </span>
+          </button>
+        ))}
+      </fieldset>
     </div>
   )
 }

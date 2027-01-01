@@ -7,7 +7,6 @@ import { ApiError } from "@cortex/api-client"
 const postMock = vi.fn()
 vi.mock("@/lib/auth/api-client", () => ({
   getApiClient: () => ({ post: postMock }),
-  resetApiClient: vi.fn(),
 }))
 
 import { ResetPasswordForm } from "@/components/auth/ResetPasswordForm"

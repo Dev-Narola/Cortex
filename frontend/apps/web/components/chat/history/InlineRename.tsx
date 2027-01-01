@@ -1,169 +1,57 @@
-/**
- * InlineRename — the input row that replaces
- * `ConversationListItem`'s title when the user
- * clicks Rename.
- *
- * **F5 Part 2 (Task 10-14).** Renders the
- * existing `Input` primitive (no new component),
- * focuses + selects the text on mount, commits
- * on Enter, cancels on Escape.
- *
- * **State model.**
- *
- *   Normal → (user clicks Rename)
- *     → Editing  (this component, controlled
- *                 by `useRenameConversation` from
- *                 the parent)
- *     → Saving  (mutation.isPending)
- *     → Normal  (success — list cache patched)
- *     → Editing  (failure — text restored from
- *                 the original `value` prop; the
- *                 user can try again)
- *
- * **Validation.** Empty / whitespace-only is
- * rejected client-side (Task 15-16). The submit
- * handler trims before sending, so a trailing
- * space never becomes a title.
- *
- * **Accessibility.**
- *   - aria-label identifies the field.
- *   - aria-invalid flips when the local validation
- *     error is set.
- *   - role="alert" on the error so screen readers
- *     announce it immediately.
- *   - The Escape key handler uses the native
- *     `keydown` listener; the Enter key submits
- *     the form (which the parent can also
- *     trigger via an "onSubmit" handler if it
- *     wants the form semantics).
- *
- * **No fetch / no store.** The component is
- * presentational + local-state. The mutation
- * lives in the parent.
- */
+/** Changes the title of a conversation in its row. Enter saves, Escape leaves it as it was. */
 
-import {
-  type FormEvent,
-  type KeyboardEvent,
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from "react"
+import { type FormEvent, useEffect, useRef, useState } from "react"
 
 import { Button, Icon, Input } from "@cortex/ui"
 
 export interface InlineRenameProps {
-  /** The current title. Used as the initial value + the cancellation fallback. */
   initialTitle: string
-  /** True while the parent mutation is in flight. */
   isSaving: boolean
-  /** Submit handler. Receives the trimmed title. */
-  onSubmit: (trimmedTitle: string) => void
-  /** Cancel handler (Escape / X button / successful save). */
+  onSubmit: (title: string) => void
   onCancel: () => void
-  className?: string
 }
 
-export function InlineRename({
-  initialTitle,
-  isSaving,
-  onSubmit,
-  onCancel,
-  className,
-}: InlineRenameProps): ReactNode {
+export function InlineRename({ initialTitle, isSaving, onSubmit, onCancel }: InlineRenameProps) {
   const [value, setValue] = useState(initialTitle)
-  const [error, setError] = useState<string | null>(null)
+  const [isEmpty, setIsEmpty] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
-  // Focus + select on mount. Per Task 12 the user
-  // should be able to type or paste without a
-  // second click. `select()` highlights the text
-  // so a fresh "rename" starts with the existing
-  // title selected — type-to-replace.
   useEffect(() => {
-    const el = inputRef.current
-    if (!el) return
-    el.focus()
-    el.select()
+    inputRef.current?.focus()
+    inputRef.current?.select()
   }, [])
 
-  // If the underlying conversation title changes
-  // (e.g. a different list item started editing),
-  // reset the local state to match.
-  useEffect(() => {
-    setValue(initialTitle)
-  }, [initialTitle])
-
-  const validate = useCallback(
-    (raw: string): { ok: true; value: string } | { ok: false; message: string } => {
-      const trimmed = raw.trim()
-      if (trimmed.length === 0) {
-        return { ok: false, message: "Conversation name can't be empty." }
-      }
-      return { ok: true, value: trimmed }
-    },
-    [],
-  )
-
-  const handleSubmit = useCallback(
-    (e?: FormEvent) => {
-      e?.preventDefault()
-      if (isSaving) return
-      const result = validate(value)
-      if (!result.ok) {
-        setError(result.message)
-        return
-      }
-      setError(null)
-      onSubmit(result.value)
-    },
-    [isSaving, onSubmit, validate, value],
-  )
-
-  const handleKeyDown = useCallback(
-    (e: KeyboardEvent<HTMLInputElement>) => {
-      if (e.key === "Escape") {
-        e.preventDefault()
-        e.stopPropagation()
-        // Escape never fires a request. The
-        // parent's `onCancel` clears the local
-        // editing state and restores the original
-        // title from the `initialTitle` prop.
-        onCancel()
-      }
-    },
-    [onCancel],
-  )
+  function submit(e: FormEvent) {
+    e.preventDefault()
+    if (isSaving) return
+    const title = value.trim()
+    setIsEmpty(!title)
+    if (title) onSubmit(title)
+  }
 
   return (
-    <form
-      onSubmit={handleSubmit}
-      aria-label="Rename conversation"
-      data-inline-rename
-      className={`flex w-full flex-col gap-1 ${className ?? ""}`}
-    >
-      <div className="flex items-center gap-1.5">
-        <Icon
-          name="MessageSquare"
-          className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
-          aria-hidden
-        />
+    <form onSubmit={submit} aria-label="Rename conversation" className="px-1 py-1">
+      <div className="flex items-center gap-1">
         <Input
           ref={inputRef}
+          size="sm"
           value={value}
           onChange={(e) => {
             setValue(e.currentTarget.value)
-            if (error) setError(null)
+            setIsEmpty(false)
           }}
-          onKeyDown={handleKeyDown}
+          onKeyDown={(e) => {
+            if (e.key !== "Escape") return
+            e.preventDefault()
+            e.stopPropagation() // the drawer on a phone stays open
+            onCancel()
+          }}
           disabled={isSaving}
           aria-label="Conversation title"
-          aria-invalid={error ? "true" : undefined}
-          aria-describedby={error ? "rename-error" : undefined}
+          aria-invalid={isEmpty || undefined}
+          aria-describedby={isEmpty ? "rename-error" : undefined}
           maxLength={512}
-          className="h-7 flex-1 px-2 text-sm"
+          className="flex-1 px-2"
         />
         <Button
           type="submit"
@@ -171,42 +59,28 @@ export function InlineRename({
           size="icon"
           disabled={isSaving}
           aria-label="Save rename"
-          className="h-7 w-7 shrink-0"
-          onClick={(e) => {
-            // The form's onSubmit fires; we just
-            // stop the click from bubbling to the
-            // parent anchor (the list item is a
-            // <a> for navigation).
-            e.stopPropagation()
-          }}
+          className="h-8 w-8"
         >
-          <Icon name="Check" className="h-3.5 w-3.5" />
+          <Icon name="Check" tone="current" />
         </Button>
         <Button
-          type="button"
           variant="ghost"
           size="icon"
+          type="button"
           disabled={isSaving}
           aria-label="Cancel rename"
-          onClick={(e) => {
-            e.stopPropagation()
-            onCancel()
-          }}
-          className="h-7 w-7 shrink-0"
+          onClick={onCancel}
+          className="h-8 w-8"
         >
-          <Icon name="X" className="h-3.5 w-3.5" />
+          <Icon name="X" tone="current" />
         </Button>
       </div>
-      {error ? (
-        <p id="rename-error" role="alert" className="ml-5 text-[10px] text-destructive">
-          {error}
+      {isEmpty ? (
+        <p id="rename-error" role="alert" className="mt-1 px-1 text-xs text-destructive">
+          Conversation name can't be empty.
         </p>
       ) : null}
-      {isSaving ? (
-        <output aria-live="polite" className="block ml-5 text-[10px] text-muted-foreground">
-          Saving…
-        </output>
-      ) : null}
+      {isSaving ? <output className="mt-1 block px-1 text-xs text-faint">Saving…</output> : null}
     </form>
   )
 }

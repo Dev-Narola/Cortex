@@ -1,13 +1,4 @@
-/**
- * CardDescription — the subtitle / supporting text of a card.
- *
- * Renders as a `<p>` with `text-muted-foreground` so it reads as
- * secondary information under the title. Pass `asChild` to render
- * a different element (e.g. a `<div>` for a status row).
- *
- * **Theme integration.** Uses `text-muted-foreground` (token) so
- * the description reads correctly in both light and dark themes.
- */
+/** CardDescription: the subtitle / supporting text of a card. */
 
 import { type HTMLAttributes, forwardRef } from "react"
 

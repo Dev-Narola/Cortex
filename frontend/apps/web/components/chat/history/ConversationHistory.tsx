@@ -1,117 +1,30 @@
-/**
- * ConversationHistory — the left-hand history pane
- * (F5 Part 1, Task 7; Part 2 adds rename + delete
- * + the post-delete navigation rule).
- *
- * **Container responsibilities.**
- *   1. Owns the `useConversations` query (so
- *      other surfaces — search, archive — can
- *      mount the same data layer later).
- *   2. Owns the `useRenameConversation` +
- *      `useDeleteConversation` mutations (F5 P2).
- *   3. Composes the title row, the "+ New chat"
- *      CTA, and the `ConversationList`.
- *   4. Knows the active conversation id (from
- *      the route via `useParams`).
- *   5. Exposes a `refetch` handle that the list
- *      can call from its error state.
- *   6. Scrolls the active item into view when
- *      the route changes.
- *   7. Routes the user off a deleted conversation
- *      (Task 30) — see `usePostDeleteNavigation`
- *      below.
- *
- * **Why the container owns the data layer.** The
- * list is intentionally a "dumb" component
- * (Tasks 8 + 32). The query + the mutations
- * live here so a future search / archive
- * surface can mount the same `useConversations`
- * + the same `useRenameConversation` and reuse
- * the `ConversationList` unchanged.
- *
- * **The "active item always in view" detail.**
- * When the user navigates to a different
- * conversation from somewhere other than the
- * list itself (the URL bar, the dashboard
- * quick action, a deep link), the list
- * shouldn't land with the active row scrolled
- * out of view. The effect below observes
- * the active id + the query data and scrolls
- * the row into view.
- *
- * **Mobile drawer integration.** The container
- * accepts an `onNavigate` callback that the
- * `NewConversationButton` + the `ConversationList`
- * trigger. The parent (the future mobile
- * drawer wrapper on `(app)/chat/page.tsx`)
- * uses it to dismiss the drawer before the
- * route transition lands. Part 1 wires the
- * callback when the mobile drawer is added.
- *
- * **F5 Part 2 — per-item error tracking.** Each
- * row can be in `renaming` or `deleting` mode
- * (its own local state). When the parent's
- * mutation fails, the item surfaces the
- * error inline (rename → input helper
- * text; delete → confirmation panel). The
- * `errorsByConversationId` map keeps the
- * error state per conversation, so the
- * user can re-edit the same row without
- * the error bleeding across rows.
- */
+/** The list of past conversations, with rename and delete. Used in the side pane and the phone drawer. */
 
 "use client"
 
-import { useParams, usePathname, useRouter } from "next/navigation"
+import { useParams, useRouter } from "next/navigation"
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react"
 
-import { cn } from "@cortex/ui"
+import { Button, Icon, cn, toast } from "@cortex/ui"
 
 import {
-  type UseConversationsResult,
   useConversations,
   useDeleteConversation,
   useRenameConversation,
 } from "@/hooks/chat/useConversations"
+import { toFrontendError } from "@/lib/http/errors"
 import type { Conversation } from "@/types/conversation"
 
 import { ConversationList } from "./ConversationList"
-import { NewConversationButton } from "./NewConversationButton"
+
+const PAGE_SIZE = 50
+const MAX_LIMIT = 200
 
 export interface ConversationHistoryProps {
-  /**
-   * Callback fired when the user navigates
-   * (either via the list or via "New chat").
-   * The parent typically uses this to close
-   * the mobile drawer.
-   */
   onNavigate?: () => void
   className?: string
 }
 
-interface ItemErrors {
-  rename?: string | null
-  delete?: string | null
-}
-
-/**
- * Pick the next conversation to navigate to
- * after a delete. Rules (Task 30):
- *
- *   1. If the deleted id is NOT the active
- *      conversation, do nothing — the active
- *      route is fine.
- *   2. If the deleted id IS the active
- *      conversation:
- *      a. If another conversation exists in
- *         the updated list, navigate to the
- *         first one.
- *      b. Otherwise, navigate to /chat (the
- *         empty state).
- *
- * The caller is the post-delete effect; we
- * only need the picker here, not the effect.
- */
 function pickNextRouteAfterDelete(
   deletedId: string,
   activeId: string | null,
@@ -133,97 +46,63 @@ export function ConversationHistory({
   className,
 }: ConversationHistoryProps): ReactNode {
   const params = useParams<{ conversationId?: string }>()
-  const pathname = usePathname()
   const router = useRouter()
   const activeConversationId = params?.conversationId ?? null
 
-  const query: UseConversationsResult = useConversations({ limit: 50 })
+  // shortcut: one page of up to 200 (the API's limit), use `offset` when someone has more chats.
+  const [limit, setLimit] = useState(PAGE_SIZE)
+  const query = useConversations(limit)
   const rename = useRenameConversation()
   const deleteMut = useDeleteConversation()
   const listRef = useRef<HTMLDivElement>(null)
-
-  // Per-conversation error state. Keyed by id
-  // so re-clicking Rename on the same row
-  // shows the same error. Cleared on the next
-  // user-driven interaction (rename submit or
-  // delete confirm).
-  const [errors, setErrors] = useState<Record<string, ItemErrors>>({})
+  const [renameErrors, setRenameErrors] = useState<Record<string, string>>({})
 
   const handleRetry = useCallback(() => {
     void query.refetch()
   }, [query])
 
-  const handleStartConversation = useCallback(() => {
+  // The conversation is created with its first question, which also becomes its title.
+  const startConversation = useCallback(() => {
     onNavigate?.()
-  }, [onNavigate])
+    router.push("/chat" as never)
+  }, [onNavigate, router])
 
-  /**
-   * Rename submit. Receives the trimmed title
-   * (the InlineRename component has already
-   * validated non-empty).
-   */
   const handleRenameSubmit = useCallback(
     (id: string) => async (title: string) => {
-      // Clear any prior error for this row.
-      setErrors((prev) => ({
-        ...prev,
-        [id]: { ...prev[id], rename: null },
-      }))
+      const setError = (error: string) => setRenameErrors((prev) => ({ ...prev, [id]: error }))
+      setError("")
       try {
         await rename.mutateAsync({ id, title })
       } catch (err) {
-        setErrors((prev) => ({
-          ...prev,
-          [id]: {
-            ...prev[id],
-            rename: err instanceof Error ? err.message : "Couldn't rename the conversation.",
-          },
-        }))
+        setError(toFrontendError(err).message)
       }
     },
     [rename],
   )
 
-  /**
-   * Delete confirm. After a successful delete
-   * we patch the route per the rule in
-   * `pickNextRouteAfterDelete` (Task 30).
-   */
   const handleDeleteConfirm = useCallback(
     (id: string) => async () => {
-      setErrors((prev) => ({
-        ...prev,
-        [id]: { ...prev[id], delete: null },
-      }))
       try {
-        await deleteMut.mutateAsync({ id })
-        // The cache patch in the mutation already
-        // removed the row from the list. Pick
-        // the next route from the *current*
-        // cache (the data passed in below) and
-        // navigate.
+        await deleteMut.mutateAsync(id)
         const remaining = query.data?.items.filter((c) => c.id !== id) ?? []
         const next = pickNextRouteAfterDelete(id, activeConversationId, remaining)
         if (next.kind === "navigate") {
           router.push(next.href as never)
         }
       } catch (err) {
-        setErrors((prev) => ({
-          ...prev,
-          [id]: {
-            ...prev[id],
-            delete: err instanceof Error ? err.message : "Couldn't delete the conversation.",
-          },
-        }))
+        toast({
+          title: "Couldn't delete the conversation",
+          description: toFrontendError(err).message,
+          variant: "destructive",
+        })
       }
     },
     [activeConversationId, deleteMut, query.data, router],
   )
 
-  // Scroll the active item into view when the
-  // route changes OR when the list data lands
-  // for the first time.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: pathname/query.data are re-run triggers (route change, rows landing), not values read
+  // Show the open conversation in the list, once it is there.
+  const isListed = query.data?.items.some((c) => c.id === activeConversationId)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `isListed` is a trigger
   useEffect(() => {
     if (!listRef.current || !activeConversationId) return
     const el = listRef.current.querySelector<HTMLElement>(
@@ -231,36 +110,23 @@ export function ConversationHistory({
     )
     if (!el) return
     el.scrollIntoView({ block: "nearest", behavior: "smooth" })
-  }, [activeConversationId, pathname, query.data])
+  }, [activeConversationId, isListed])
 
-  // Memoised row props so the list doesn't
-  // re-render every row on every parent
-  // render. The callbacks close over the
-  // per-id action.
   const itemPropsById = useMemo(() => {
     const map = new Map<
       string,
       {
         isRenaming: boolean
-        isDeleting: boolean
         renameError: string | null
-        deleteError: string | null
         onRenameSubmit: (title: string) => void
         onDeleteConfirm: () => void
       }
     >()
-    const renamingId = rename.isPending
-      ? (rename.variables as { id: string } | undefined)?.id
-      : undefined
-    const deletingId = deleteMut.isPending
-      ? (deleteMut.variables as { id: string } | undefined)?.id
-      : undefined
+    const renamingId = rename.isPending ? rename.variables.id : undefined
     for (const c of query.data?.items ?? []) {
       map.set(c.id, {
         isRenaming: renamingId === c.id,
-        isDeleting: deletingId === c.id,
-        renameError: errors[c.id]?.rename ?? null,
-        deleteError: errors[c.id]?.delete ?? null,
+        renameError: renameErrors[c.id] || null,
         onRenameSubmit: handleRenameSubmit(c.id),
         onDeleteConfirm: handleDeleteConfirm(c.id),
       })
@@ -270,9 +136,7 @@ export function ConversationHistory({
     query.data,
     rename.isPending,
     rename.variables,
-    deleteMut.isPending,
-    deleteMut.variables,
-    errors,
+    renameErrors,
     handleRenameSubmit,
     handleDeleteConfirm,
   ])
@@ -283,37 +147,39 @@ export function ConversationHistory({
     <aside
       aria-label="Conversation history"
       data-conversation-history
-      className={cn(
-        "flex h-full min-h-0 flex-col gap-1 border-r border-border bg-background-2",
-        className,
-      )}
+      className={cn("flex h-full min-h-0 flex-col border-r border-border bg-background", className)}
     >
-      <div className="flex items-center justify-between gap-2 px-4 pt-4 pb-2">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <h2
-            className="truncate font-display text-sm font-semibold text-foreground"
-            data-history-header
-          >
-            Conversations
-          </h2>
-        </div>
-        <NewConversationButton
-          variant="default"
-          size="sm"
-          className="h-8"
-          {...(onNavigate ? { onAfterCreate: onNavigate } : {})}
-        />
+      <div className="flex items-center justify-between gap-2 py-3 pr-3 pl-4">
+        <h2 className="text-sm font-semibold">Conversations</h2>
+        <Button variant="outline" size="sm" onClick={startConversation}>
+          <Icon name="Plus" tone="current" />
+          New
+        </Button>
       </div>
       <div ref={listRef} data-history-list-scroll className="min-h-0 flex-1 overflow-y-auto">
         <ConversationList
           conversations={conversations}
           isLoading={query.isLoading}
-          error={query.error}
+          error={query.isLoadingError ? query.error : null}
           activeConversationId={activeConversationId}
           onRetry={handleRetry}
-          onStartConversation={handleStartConversation}
+          onStartConversation={startConversation}
           itemPropsById={itemPropsById}
         />
+        {query.data && query.data.total > query.data.items.length && limit < MAX_LIMIT ? (
+          <div className="px-3 pt-1 pb-3">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="w-full"
+              onClick={() => setLimit(limit + PAGE_SIZE)}
+              disabled={query.isFetching}
+            >
+              Load more
+            </Button>
+          </div>
+        ) : null}
       </div>
     </aside>
   )

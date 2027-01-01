@@ -1,17 +1,4 @@
-/**
- * EmptyState — "there's nothing here yet" surface.
- *
- * **F1 Part 3 (Task 30).** Centered, generous padding, an
- * icon + title + description + optional action button.
- *
- * **No feature-specific wording.** The component is
- * presentation-only; the call site passes the title and
- * description that match its context (e.g. "No documents
- * yet" + "Upload a PDF to get started").
- *
- * **Used by.** No Documents, No Conversations, No Agents,
- * No Search Results, and any other zero-data surface.
- */
+/** EmptyState: "there's nothing here yet" surface. */
 
 import type { HTMLAttributes } from "react"
 
@@ -47,28 +34,16 @@ const EmptyState = ({
   ...props
 }: EmptyStateProps) => (
   <div
-    className={cn(
-      "flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-border-strong px-6 py-12 text-center",
-      className,
-    )}
+    className={cn("flex flex-col items-start gap-3 border-t border-foreground py-8", className)}
     {...props}
   >
-    <div
-      aria-hidden
-      className="flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-soft text-brand"
-    >
-      <Icon name={icon} size="lg" />
-    </div>
+    <Icon name={icon} size="md" tone="muted" />
     <div className="space-y-1">
-      <h3 className="font-display text-base font-semibold tracking-tight text-foreground">
-        {title}
-      </h3>
-      {description ? (
-        <p className="mx-auto max-w-sm text-sm text-muted-foreground">{description}</p>
-      ) : null}
+      <h3 className="text-base font-semibold text-foreground">{title}</h3>
+      {description ? <p className="max-w-md text-sm text-muted-foreground">{description}</p> : null}
     </div>
     {actionLabel || secondaryLabel ? (
-      <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+      <div className="mt-2 flex flex-wrap items-center gap-2">
         {actionLabel ? (
           <Button onClick={onAction} variant="default" size="sm">
             {actionLabel}

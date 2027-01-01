@@ -10,7 +10,6 @@ const postMock = vi.fn()
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: pushMock }) }))
 vi.mock("@/lib/auth/api-client", () => ({
   getApiClient: () => ({ post: postMock }),
-  resetApiClient: vi.fn(),
 }))
 
 import { AcceptInviteForm } from "@/components/auth/AcceptInviteForm"

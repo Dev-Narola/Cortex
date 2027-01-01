@@ -1,41 +1,18 @@
-# `@cortex/api-client`
+# @cortex/api-client
 
-Typed REST client for the Cortex backend. Hand-written runtime +
-generated types from the backend's OpenAPI schema.
+A small wrapper around `fetch` for the Cortex API. It knows nothing about React or about single endpoints; those are in `apps/web/services`.
 
-## What lives here
+`src/runtime.ts` has:
 
-- `src/runtime.ts` — the `ApiClient` class. Handles auth headers, 401
-  silent refresh, retry, and error mapping. The runtime is hand-written
-  because auth/refresh behavior is app-wide and stable.
-- `src/types.ts` — generated from the backend's `/openapi.json` by
-  the codegen script. **Do not edit by hand** — run `pnpm codegen`
-  to regenerate after backend changes.
-- `src/index.ts` — public re-exports.
-- `scripts/generate.ts` — the codegen script. Fetches
-  `${publicEnv.NEXT_PUBLIC_API_URL}/openapi.json`, runs it through
-  `openapi-typescript`, writes `src/types.ts`.
+- `ApiClient` with `get`, `post`, `patch`, `delete` and `request`.
+- `ApiError`, with the status and the body of the answer.
+- `messageFromBody`, which takes the readable text out of an error.
 
-## What does NOT live here
+What it does for every request:
 
-- UI or React.
-- Env vars (`@cortex/config` owns those; the codegen reads them).
-- Per-endpoint method helpers (those are generated alongside types).
+1. It adds `Authorization: Bearer ...`. It never sends cookies.
+2. On `401` it asks the app for new tokens **once** and repeats the request. It does not do this for `/api/v1/auth/`, where `401` means a wrong password.
+3. On `429` it tells the app, with the waiting time from `Retry-After`.
+4. On any other error it throws an `ApiError`.
 
-## Consumption
-
-```ts
-import { ApiClient, ApiError } from "@cortex/api-client";
-
-const client = new ApiClient({ baseUrl: publicEnv.NEXT_PUBLIC_API_URL });
-const data = await client.post<TokenResponse>("/api/v1/auth/login", body);
-```
-
-## Regenerating types
-
-```bash
-# from the workspace root
-pnpm codegen
-```
-
-Requires the backend to be reachable at `NEXT_PUBLIC_API_URL`.
+The web app makes one client, in `apps/web/lib/auth/api-client.ts`. Use that one, so that all requests share one refresh.

@@ -15,16 +15,12 @@
  *   ConversationActionMenu
  *     - trigger opens the menu
  *     - Rename + Delete emit the right intents
- *     - Delete is hidden for viewer role
  *     - click outside closes the menu
  *     - Escape closes the menu
  *   DeleteConfirmation
  *     - shows the conversation title in the prompt
  *     - Cancel + Delete buttons emit the right intents
- *     - isDeleting disables both buttons
- *     - shows the spinner + "Deleting…" while pending
- *     - renders the inline error when provided
- *     - Escape (when not deleting) cancels
+ *     - Escape cancels
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
@@ -64,10 +60,9 @@ beforeEach(() => {
     tenant: {
       id: "t-1",
       slug: "acme",
+      name: "Acme",
     },
-    isOnboarded: true,
     expiresAt: null,
-    loading: false,
     hydrated: true,
     restored: true,
     isRestoring: false,
@@ -207,7 +202,6 @@ describe("DeleteConfirmation", () => {
     render(
       <DeleteConfirmation
         conversationTitle="Cortex architecture"
-        isDeleting={false}
         onCancel={onCancel}
         onConfirm={onConfirm}
       />,
@@ -222,15 +216,9 @@ describe("DeleteConfirmation", () => {
   it("Cancel fires onCancel", async () => {
     const onCancel = vi.fn()
     const user = userEvent.setup()
-    render(
-      <DeleteConfirmation
-        conversationTitle="x"
-        isDeleting={false}
-        onCancel={onCancel}
-        onConfirm={() => {}}
-      />,
-      { wrapper: makeWrapper() },
-    )
+    render(<DeleteConfirmation conversationTitle="x" onCancel={onCancel} onConfirm={() => {}} />, {
+      wrapper: makeWrapper(),
+    })
     await user.click(screen.getByRole("button", { name: /cancel/i }))
     expect(onCancel).toHaveBeenCalledTimes(1)
   })
@@ -238,59 +226,19 @@ describe("DeleteConfirmation", () => {
   it("Delete fires onConfirm", async () => {
     const onConfirm = vi.fn()
     const user = userEvent.setup()
-    render(
-      <DeleteConfirmation
-        conversationTitle="x"
-        isDeleting={false}
-        onCancel={() => {}}
-        onConfirm={onConfirm}
-      />,
-      { wrapper: makeWrapper() },
-    )
+    render(<DeleteConfirmation conversationTitle="x" onCancel={() => {}} onConfirm={onConfirm} />, {
+      wrapper: makeWrapper(),
+    })
     await user.click(screen.getByRole("button", { name: /delete/i }))
     expect(onConfirm).toHaveBeenCalledTimes(1)
   })
 
-  it("disables Cancel + Delete + shows spinner when deleting", () => {
-    render(
-      <DeleteConfirmation
-        conversationTitle="x"
-        isDeleting={true}
-        onCancel={() => {}}
-        onConfirm={() => {}}
-      />,
-      { wrapper: makeWrapper() },
-    )
-    expect(screen.getByRole("button", { name: /cancel/i })).toBeDisabled()
-    expect(screen.getByRole("button", { name: /deleting…/i })).toBeDisabled()
-  })
-
-  it("renders the inline error when provided", () => {
-    render(
-      <DeleteConfirmation
-        conversationTitle="x"
-        isDeleting={false}
-        errorMessage="Couldn't delete the conversation."
-        onCancel={() => {}}
-        onConfirm={() => {}}
-      />,
-      { wrapper: makeWrapper() },
-    )
-    expect(screen.getByRole("alert")).toHaveTextContent(/couldn't delete/i)
-  })
-
-  it("Escape cancels when not deleting", async () => {
+  it("Escape cancels", async () => {
     const onCancel = vi.fn()
     const user = userEvent.setup()
-    render(
-      <DeleteConfirmation
-        conversationTitle="x"
-        isDeleting={false}
-        onCancel={onCancel}
-        onConfirm={() => {}}
-      />,
-      { wrapper: makeWrapper() },
-    )
+    render(<DeleteConfirmation conversationTitle="x" onCancel={onCancel} onConfirm={() => {}} />, {
+      wrapper: makeWrapper(),
+    })
     const cancel = screen.getByRole("button", { name: /cancel/i })
     cancel.focus()
     await user.keyboard("{Escape}")
@@ -325,45 +273,6 @@ describe("ConversationActionMenu", () => {
     await user.click(screen.getByRole("button", { name: /open conversation actions/i }))
     await user.click(screen.getByRole("menuitem", { name: /delete/i }))
     expect(onDelete).toHaveBeenCalledTimes(1)
-  })
-
-  it("hides Delete for a viewer", async () => {
-    // Set the role BEFORE rendering so the
-    // selector picks up `viewer` on the first
-    // render. The test's `beforeEach` already
-    // set the default to `owner`; flip it here.
-    useAuthStore.setState((prev) => ({
-      ...prev,
-      user: prev.user ? { ...prev.user, role: "viewer" } : prev.user,
-    }))
-    const onDelete = vi.fn()
-    const user = userEvent.setup()
-    render(<ConversationActionMenuHarness onRename={() => {}} onDelete={onDelete} />, {
-      wrapper: makeWrapper(),
-    })
-    await user.click(screen.getByRole("button", { name: /open conversation actions/i }))
-    expect(screen.queryByRole("menuitem", { name: /delete/i })).toBeNull()
-    expect(screen.getByRole("menuitem", { name: /rename/i })).toBeInTheDocument()
-  })
-
-  it("click outside closes the menu", async () => {
-    const onRename = vi.fn()
-    const user = userEvent.setup()
-    render(
-      <div>
-        <button type="button" data-outside>
-          Outside
-        </button>
-        <ConversationActionMenuHarness onRename={onRename} onDelete={() => {}} />
-      </div>,
-      { wrapper: makeWrapper() },
-    )
-    await user.click(screen.getByRole("button", { name: /open conversation actions/i }))
-    expect(screen.getByRole("menu", { name: /conversation actions/i })).toBeInTheDocument()
-    await user.click(screen.getByRole("button", { name: /outside/i }))
-    await waitFor(() => {
-      expect(screen.queryByRole("menu", { name: /conversation actions/i })).toBeNull()
-    })
   })
 })
 

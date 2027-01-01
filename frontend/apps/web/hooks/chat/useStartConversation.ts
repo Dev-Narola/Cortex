@@ -1,49 +1,28 @@
 /**
- * useStartConversation — create a conversation and ask its first question.
- *
- * Shared by `/chat` (empty composer) and the dashboard's Ask bar:
- *   1. POST /conversations.
- *   2. Optimistically write the user message into the new conversation's cache.
- *   3. Queue the WebSocket send (the stream hook in the new view picks it up).
- *   4. Navigate to /chat/{id}, where the answer streams in.
- *
- * Failures surface as a toast; nothing is faked. `isPending` covers the
- * create step so callers can block duplicate submits.
+ * Starts a conversation with its first question and opens its page, where
+ * `useConversationStream` sends the question. A failure shows a toast.
  */
 
 "use client"
 
-import { ApiError } from "@cortex/api-client"
 import { toast } from "@cortex/ui"
 import { useQueryClient } from "@tanstack/react-query"
 import { useRouter } from "next/navigation"
 import { useCallback } from "react"
 
-import { sendMessage as sendMessageService } from "@/services/conversations"
-import type { Conversation, Message } from "@/types/conversation"
+import { toFrontendError } from "@/lib/http/errors"
+import type { Conversation } from "@/types/conversation"
 
-import { useCreateConversation } from "./useCreateConversation"
+import { conversationsKeys } from "./conversationKeys"
+import { useConversationStreamStore } from "./conversationStreamStore"
+import { useCreateConversation } from "./useConversations"
 
-function makeOptimisticUserMessage(conversationId: string, content: string): Message {
-  const id =
-    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-      ? crypto.randomUUID()
-      : `tmp-${Date.now()}-${Math.random().toString(36).slice(2)}`
-  return {
-    id,
-    conversationId,
-    role: "user",
-    content,
-    tokenCount: 0,
-    retrievedChunkIds: [],
-    agentRunId: null,
-    modelName: null,
-    createdAt: new Date().toISOString(),
-  }
-}
+/** The server's limit for one question. */
+export const MAX_QUESTION_CHARS = 8000
 
 export function useStartConversation(): {
-  start: (question: string) => Promise<void>
+  /** ``false`` when nothing was sent, so the caller can keep the text. */
+  start: (question: string) => Promise<boolean>
   isPending: boolean
 } {
   const router = useRouter()
@@ -53,39 +32,34 @@ export function useStartConversation(): {
   const start = useCallback(
     async (question: string) => {
       const value = question.trim()
-      if (!value || create.isPending) return
-      try {
-        const conversation = await create.mutateAsync({ title: "New conversation" })
-        const optimistic = makeOptimisticUserMessage(conversation.id, value)
-        qc.setQueryData<Conversation>(["conversations", conversation.id], (prev) =>
-          prev
-            ? { ...prev, messages: [...(prev.messages ?? []), optimistic] }
-            : {
-                id: conversation.id,
-                tenantId: conversation.tenantId,
-                userId: conversation.userId,
-                title: conversation.title,
-                summary: conversation.summary,
-                createdAt: conversation.createdAt,
-                updatedAt: conversation.updatedAt,
-                messages: [optimistic],
-              },
-        )
-        sendMessageService({
-          conversationId: conversation.id,
-          content: value,
-          userMessageId: optimistic.id,
+      if (!value || create.isPending) return false
+      if (value.length > MAX_QUESTION_CHARS) {
+        toast({
+          title: "Your question is too long",
+          description: `Shorten it to ${MAX_QUESTION_CHARS.toLocaleString("en-US")} characters.`,
+          variant: "destructive",
         })
+        return false
+      }
+      try {
+        // Spread first, so the cut never splits an emoji.
+        const title = [...value].slice(0, 80).join("")
+        const conversation = await create.mutateAsync(title)
+        // So that its page opens without a request.
+        qc.setQueryData<Conversation>(conversationsKeys.detail(conversation.id), {
+          ...conversation,
+          messages: [],
+        })
+        useConversationStreamStore.getState().beginTurn(conversation.id, value)
         router.push(`/chat/${conversation.id}` as never)
+        return true
       } catch (err) {
-        const message =
-          err instanceof ApiError
-            ? ((err.body as { message?: string } | undefined)?.message ??
-              "Couldn't start the conversation.")
-            : err instanceof Error
-              ? err.message
-              : "Couldn't start the conversation."
-        toast({ title: "Couldn't send your message", description: message, variant: "destructive" })
+        toast({
+          title: "Couldn't send your message",
+          description: toFrontendError(err).message,
+          variant: "destructive",
+        })
+        return false
       }
     },
     [create, qc, router],

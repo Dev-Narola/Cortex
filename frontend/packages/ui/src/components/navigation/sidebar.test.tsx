@@ -1,23 +1,12 @@
-/**
- * Sidebar + nav components — unit tests.
- *
- * F1 Part 3 (Tasks 27-29).
- *
- * **Scope.** Render the chrome primitives (Sidebar,
- * SidebarItem, Logo, Breadcrumb, Pagination, Topbar,
- * UserMenu, Tabs).
- */
-
 import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { Home, Settings, Users } from "lucide-react"
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { Breadcrumb } from "./Breadcrumb"
 import { Logo } from "./Logo"
-import { Pagination } from "./Pagination"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./Tabs"
-import { Sidebar, SidebarFooter, SidebarItem, SidebarSection } from "./index"
+import { Sidebar, SidebarItem } from "./index"
 
 describe("Logo", () => {
   it("renders the wordmark by default", () => {
@@ -33,7 +22,7 @@ describe("Logo", () => {
   it("applies the size axis", () => {
     render(<Logo size="xl" data-testid="logo" />)
     const logo = screen.getByTestId("logo")
-    expect(logo.className).toMatch(/font-display/)
+    expect(logo).toHaveTextContent("Cortex")
   })
 })
 
@@ -41,17 +30,13 @@ describe("Sidebar", () => {
   it("renders with expanded width by default", () => {
     render(
       <Sidebar data-testid="sidebar">
-        <SidebarSection label="Workspace">
-          <SidebarItem iconLeft={<Home aria-hidden />}>Home</SidebarItem>
-        </SidebarSection>
-        <SidebarFooter>Footer</SidebarFooter>
+        <SidebarItem iconLeft={<Home aria-hidden />}>Home</SidebarItem>
       </Sidebar>,
     )
     const sidebar = screen.getByTestId("sidebar")
     expect(sidebar.tagName).toBe("ASIDE")
-    expect(sidebar.className).toMatch(/w-64/)
+    expect(sidebar.className).toMatch(/w-56/)
     expect(screen.getByText("Home")).toBeInTheDocument()
-    expect(screen.getByText("Workspace")).toBeInTheDocument()
   })
 
   it("renders collapsed state with the smaller width", () => {
@@ -61,22 +46,20 @@ describe("Sidebar", () => {
       </Sidebar>,
     )
     const sidebar = screen.getByTestId("sidebar")
-    expect(sidebar.className).toMatch(/w-16/)
+    expect(sidebar.className).toMatch(/w-14/)
     expect(sidebar.getAttribute("data-state")).toBe("collapsed")
   })
 
   it("marks the active item with aria-current=page", () => {
     render(
       <Sidebar>
-        <SidebarSection label="Workspace">
-          <SidebarItem state="active" iconLeft={<Home aria-hidden />}>
-            Home
-          </SidebarItem>
-          <SidebarItem iconLeft={<Users aria-hidden />}>Team</SidebarItem>
-          <SidebarItem state="disabled" iconLeft={<Settings aria-hidden />}>
-            Settings
-          </SidebarItem>
-        </SidebarSection>
+        <SidebarItem state="active" iconLeft={<Home aria-hidden />}>
+          Home
+        </SidebarItem>
+        <SidebarItem iconLeft={<Users aria-hidden />}>Team</SidebarItem>
+        <SidebarItem state="disabled" iconLeft={<Settings aria-hidden />}>
+          Settings
+        </SidebarItem>
       </Sidebar>,
     )
     const homeLink = screen.getByText("Home").closest("a")
@@ -127,35 +110,6 @@ describe("Breadcrumb", () => {
     expect(screen.getByText("End")).toBeInTheDocument()
     // The middle items are replaced with a "..." indicator
     expect(screen.queryByText("B")).not.toBeInTheDocument()
-  })
-})
-
-describe("Pagination", () => {
-  it("calls onPageChange with the new page", async () => {
-    const onPageChange = vi.fn()
-    const user = userEvent.setup()
-    render(<Pagination currentPage={3} totalPages={10} onPageChange={onPageChange} />)
-    // Click "Next" button (the second nav button after the page numbers)
-    const next = screen.getByRole("button", { name: "Next page" })
-    await user.click(next)
-    expect(onPageChange).toHaveBeenCalledWith(4)
-  })
-
-  it("disables the prev button on page 1 and next on the last page", () => {
-    const { rerender } = render(
-      <Pagination currentPage={1} totalPages={5} onPageChange={() => {}} />,
-    )
-    expect(screen.getByRole("button", { name: "Previous page" })).toBeDisabled()
-    expect(screen.getByRole("button", { name: "Next page" })).not.toBeDisabled()
-
-    rerender(<Pagination currentPage={5} totalPages={5} onPageChange={() => {}} />)
-    expect(screen.getByRole("button", { name: "Previous page" })).not.toBeDisabled()
-    expect(screen.getByRole("button", { name: "Next page" })).toBeDisabled()
-  })
-
-  it("renders compact mode with a page indicator", () => {
-    render(<Pagination compact currentPage={2} totalPages={5} onPageChange={() => {}} />)
-    expect(screen.getByText("Page 2 of 5")).toBeInTheDocument()
   })
 })
 

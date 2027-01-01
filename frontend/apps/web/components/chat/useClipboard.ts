@@ -39,7 +39,8 @@ export type ClipboardState = "idle" | "success" | "error"
 export interface UseClipboardResult {
   state: ClipboardState
   error: Error | null
-  copy: (text: string) => Promise<void>
+  /** Resolves to false when the text was not copied. */
+  copy: (text: string) => Promise<boolean>
   reset: () => void
 }
 
@@ -57,7 +58,7 @@ export function useClipboard(): UseClipboardResult {
       const e = new Error("Clipboard is not available in this environment.")
       setState("error")
       setError(e)
-      return
+      return false
     }
     const api = navigator.clipboard
     if (!api || typeof api.writeText !== "function") {
@@ -66,15 +67,17 @@ export function useClipboard(): UseClipboardResult {
       )
       setState("error")
       setError(e)
-      return
+      return false
     }
     try {
       await api.writeText(text)
       setState("success")
       setError(null)
+      return true
     } catch (err) {
       setState("error")
       setError(err instanceof Error ? err : new Error("Failed to write to the clipboard."))
+      return false
     }
   }, [])
 

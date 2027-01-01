@@ -1,21 +1,6 @@
-/**
- * Auth store — session restoration + cookie-hint bridge.
- *
- * **F2 Part 1 (Task 8 + 9).** Validates the
- * Zustand-backed auth store's:
- *   - `login()` writes the session + sets the cookie hint.
- *   - `logout()` clears state + deletes the cookie hint.
- *   - `isAuthenticated()` reads `accessToken` + `expiresAt`.
- *   - `clear()` hard-clears everything.
- *   - `refresh()` swaps the access token + extends expiry.
- *
- * The store is singleton + persists to sessionStorage;
- * tests run against the live store with a fresh
- * sessionStorage on every test (vitest's happy-dom
- * provides one per test file).
- */
+/** Auth store: the session, when it expires, and the cookie that the middleware reads. */
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { AUTH_HINT_COOKIE, type AuthSession, useAuthStore } from "@/lib/auth/store"
 
@@ -47,7 +32,7 @@ const sampleSession: AuthSession = {
   tenant: {
     id: "tenant-1",
     slug: "acme",
-    workspace: "Acme",
+    name: "Acme",
   },
 }
 
@@ -84,16 +69,23 @@ describe("auth store", () => {
     expect(readAuthCookie()).toBe("1")
   })
 
-  it("logout() clears state + deletes the cookie hint", async () => {
+  it("logout() clears the session at once and revokes the refresh token", () => {
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"))
+    vi.stubGlobal("fetch", fetchMock)
     useAuthStore.getState().login(sampleSession)
     expect(readAuthCookie()).toBe("1")
-    await useAuthStore.getState().logout()
+    useAuthStore.getState().logout()
+    vi.unstubAllGlobals()
+
     const s = useAuthStore.getState()
     expect(s.accessToken).toBeNull()
     expect(s.user).toBeNull()
     expect(s.isAuthenticated()).toBe(false)
     const cookie = readAuthCookie()
     expect(cookie === null || cookie === "").toBe(true)
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toMatch(/\/api\/v1\/auth\/logout$/)
+    expect(JSON.parse(init.body as string)).toEqual({ refresh_token: "rt-xyz" })
   })
 
   it("clear() hard-clears without telling the backend", () => {
@@ -103,9 +95,7 @@ describe("auth store", () => {
     expect(s.accessToken).toBeNull()
     expect(s.user).toBeNull()
     expect(s.isAuthenticated()).toBe(false)
-    // happy-dom's cookie jar doesn't always evict a `Max-Age=0`
-    // cookie immediately — accept either "deleted" (no cookie)
-    // or "cleared to empty". The production behaviour is "deleted".
+    // happy-dom can keep a cookie with `Max-Age=0` as an empty one.
     const cookie = readAuthCookie()
     expect(cookie === null || cookie === "").toBe(true)
   })
@@ -113,18 +103,5 @@ describe("auth store", () => {
   it("isAuthenticated() returns false when the token is expired", () => {
     useAuthStore.getState().login({ ...sampleSession, expiresIn: -10 })
     expect(useAuthStore.getState().isAuthenticated()).toBe(false)
-  })
-
-  it("refresh() swaps the access token + extends expiresAt", async () => {
-    useAuthStore.getState().login(sampleSession)
-    const before = useAuthStore.getState().expiresAt
-    // Wait a tiny bit so the new expiresAt is strictly later.
-    await new Promise((r) => setTimeout(r, 5))
-    useAuthStore.getState().refresh({ accessToken: "jwt-new", expiresIn: 7200 })
-    const after = useAuthStore.getState()
-    expect(after.accessToken).toBe("jwt-new")
-    expect(after.refreshToken).toBe("rt-xyz") // preserved
-    expect((after.expiresAt ?? 0) > (before ?? 0)).toBe(true)
-    expect(readAuthCookie()).toBe("1")
   })
 })
