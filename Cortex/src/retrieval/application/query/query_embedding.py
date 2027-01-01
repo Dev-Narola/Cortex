@@ -6,8 +6,10 @@ cannot be compared. Both get it from ``build_embedding_provider``.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
+from src.core.config import settings
 from src.embedding.domain.errors import PermanentEmbeddingError, TransientEmbeddingError
 from src.embedding.domain.ports import EmbeddingProvider
 
@@ -33,9 +35,15 @@ class QueryEmbeddingService:
                 code=400,
             )
         try:
-            return await self._provider.embed_text(query)
+            return await asyncio.wait_for(
+                self._provider.embed_text(query), settings.QUERY_EMBEDDING_TIMEOUT
+            )
         except (TransientEmbeddingError, PermanentEmbeddingError):
             raise
+        except TimeoutError as exc:
+            raise TransientEmbeddingError(
+                f"No answer within {settings.QUERY_EMBEDDING_TIMEOUT} seconds.", code=503
+            ) from exc
         except Exception as exc:  # noqa: BLE001 - safety net
             logger.exception("Unexpected error embedding query")
             raise TransientEmbeddingError(

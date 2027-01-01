@@ -26,7 +26,8 @@ One free embedding model was left, `nvidia/nemotron-3-embed-1b`. It gives vector
 It happened again. NVIDIA switched off the chat model `openai/gpt-oss-20b` on 2026-11-18 and `nvidia/nemotron-3-embed-1b` on 2026-11-23. The canary found it on its first run.
 
 - **Chat: `qwen/qwen4-35b-a3b`.** It passed four small checks: an answer with its source, a question without an answer in the sources, a ranking, and a tool call. Most calls took one to three seconds. This says little about quality; run the evals for that.
-- **Embedding: `nvidia/nemotron-3.5-embed-1b`.** Its documentation says 2,048 numbers, so the column stays. It was down at NVIDIA on that day, so **it is not tested**. The other embedding models on NVIDIA's list were down too or closed to our account. Until it works, search uses only keywords and new documents cannot be indexed.
+- **Embedding: `nvidia/nemotron-3.5-embed-1b`.** Its documentation says 2,048 numbers, so the column stays. It was down at NVIDIA on that day, so **it is not tested**. The other embedding models on NVIDIA's list were down too or closed to our account. Until it works, search uses only keywords. New documents get the status `failed`, but their text is stored, so keyword search finds them.
+- **A question waits at most 5 seconds for its vector** (`QUERY_EMBEDDING_TIMEOUT`). Before, a model that did not answer could hold up a question for two minutes.
 - NVIDIA says that the text part of the new embedding model is the old one, unchanged, so the stored vectors should still fit. We could not check it. When the model is back: embed some stored chunks again and compare. If they differ, clear the old vectors. Then run `reembed.py`, which also finishes the uploads that failed meanwhile.
 
 ## Consequences
@@ -34,5 +35,5 @@ It happened again. NVIDIA switched off the chat model `openai/gpt-oss-20b` on 20
 - To change the embedding model again: a migration that clears the vectors (and changes the column if the size is different), new settings, a deploy, and then `Cortex/scripts/reembed.py`. Vector search finds nothing for a document until it is done; keyword search still works.
 - OpenAI's `text-embedding-3-large` can give 2,048 numbers too, so it fits the same column. The vectors must still be made again.
 - Ranking costs one model call for each search, and waiting time. `RERANKER_PROVIDER=identity` turns it off.
-- A chat model was not trained for ranking. Its gain is not proven yet; [evaluation.md](../evaluation.md) compares search with and without it.
+- A chat model was not trained for ranking. In a test with 21 of the evaluation questions, on keyword results only, the right passage was first 8 times without ranking and 20 times with it (`qwen/qwen4-35b-a3b`). It took 5.5 seconds in the median. With `NVIDIA_REASONING_EFFORT=none` it took 3.5 seconds, but 2 of 21 rankings failed and answers were slightly worse, so it stays on `low`. [evaluation.md](../evaluation.md) describes the full comparison.
 - A free model can disappear again. The canary notices it within hours ([operations.md](../operations.md)). Last time, nobody noticed for weeks.

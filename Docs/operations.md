@@ -95,7 +95,7 @@ A failed run is the alarm: GitHub e-mails the repository owner. GitHub pauses sc
 | Documents stay in progress | They become `failed` 2 hours after the last attempt. Then retry |
 | Many model errors, or status 429 in the logs | The free tier allows about 40 requests a minute. Set `RERANKER_PROVIDER=identity` to save one call for each question |
 | Status 410 or "end of life" in the logs | NVIDIA switched a free model off. Choose another one from `https://integrate.api.nvidia.com/v1/models` that your account may use, change its name in `Cortex/src/core/config.py`, and deploy. `Cortex/.env` must not set `NVIDIA_MODEL` or `NVIDIA_EMBEDDING_MODEL`, or the old name wins. For an embedding model, also read [ADR 0032](adr/0032-provider-recovery-halfvec-llm-reranker.md) |
-| Status 400 with "DEGRADED" in the logs | The model is down at NVIDIA. If it is the embedding model, search uses only keywords and uploads fail until it is back. Then run `docker exec cortex-worker python scripts/reembed.py`, which finishes them |
+| Status 400 with "DEGRADED" in the logs | The model is down at NVIDIA. If it is the embedding model, search uses only keywords and uploads get the status `failed` until it is back. Then run `docker exec cortex-worker python scripts/reembed.py`, which finishes them |
 | Documents stay in `embedding` after a change of the embedding model | `docker exec cortex-worker python scripts/reembed.py` puts them in the queue again. `--dry-run` only counts them |
 | The site is down after a deploy | Read the Deploy run on GitHub. The old version should be running |
 | The disk is full | `docker system df`, then `docker image prune -a`. **Never `docker compose down -v`: `-v` deletes the database** |

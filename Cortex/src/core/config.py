@@ -100,6 +100,8 @@ class Settings(BaseSettings):
     EMBEDDING_BATCH_SIZE: int = 100
     EMBEDDING_TIMEOUT: float = 30.0
     EMBEDDING_MAX_RETRIES: int = 3
+    # For one search, retries included. After that it uses keywords only.
+    QUERY_EMBEDDING_TIMEOUT: float = 5.0
     # Query vectors only. One takes about 40 KB of the 64 MB that Redis shares
     # with the job queue, and a full Redis refuses new jobs.
     EMBEDDING_CACHE_TTL_SECONDS: int = 60 * 60

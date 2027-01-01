@@ -9,11 +9,13 @@ RRF fuse → optional rerank → cache write.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from src.core.config import settings
 from src.embedding.domain.errors import TransientEmbeddingError
 from src.retrieval.application.query.hybrid_search import HybridSearchService
 from src.retrieval.application.query.query_embedding import QueryEmbeddingService
@@ -153,6 +155,18 @@ class TestHybridSearchFlow:
         )
         service._query_embed_service.embed_query.side_effect = TransientEmbeddingError("down", 503)
         assert [r.chunk_id for r in await service.search(uuid.uuid4(), "q")] == [chunk]
+
+    @pytest.mark.asyncio
+    async def test_a_hanging_embedding_model_does_not_hold_up_the_search(self, monkeypatch):
+        monkeypatch.setattr(settings, "QUERY_EMBEDDING_TIMEOUT", 0.01)
+        chunk = uuid.uuid4()
+        service = _make_service(
+            keyword_results=[_result(chunk_id=chunk, score=0.7, source_type="keyword")]
+        )
+        provider = MagicMock(embed_text=lambda _: asyncio.sleep(30))
+        service._query_embed_service = QueryEmbeddingService(provider)
+        found = await asyncio.wait_for(service.search(uuid.uuid4(), "q"), 5)
+        assert [r.chunk_id for r in found] == [chunk]
 
     @pytest.mark.asyncio
     async def test_limit_above_the_default_is_honoured(self):

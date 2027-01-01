@@ -123,13 +123,13 @@ What happens when a part is down:
 
 | Broken part | Result |
 |---|---|
-| Embedding API | Keyword search only. The result is not cached. |
+| Embedding API (error, or slower than 5 seconds) | Keyword search only. The result is not cached. |
 | Reranker (error, or slower than 15 seconds) | The merged order is used |
 | Redis | Search still works, without the cache |
 
 A result is cached for 5 minutes. The cache key holds a version number for the workspace, and every indexed or deleted document raises it, so an old result is never shown after a change. Query vectors are cached for 1 hour. The code is in `Cortex/src/retrieval/application/query/hybrid_search.py`. Reasons and numbers: [ADR 0017](adr/0017-hybrid-search-and-rrf.md) and [ADR 0032](adr/0032-provider-recovery-halfvec-llm-reranker.md).
 
-**Trade-off.** The reranker is a prompt to a general chat model, not a model trained for ranking. It costs one more model call for each search. Its real gain has not been measured yet on the current question set; see [evaluation.md](evaluation.md).
+**Trade-off.** The reranker is a prompt to a general chat model, not a model trained for ranking. It costs one more model call for each search. In a small test of 2027-01-01 it was worth it: [ADR 0032](adr/0032-provider-recovery-halfvec-llm-reranker.md). The full comparison is described in [evaluation.md](evaluation.md) and has not been run yet.
 
 ## Chat
 
