@@ -43,7 +43,7 @@ async def test_api_key_without_write_scope_cannot_upload(client, override_storag
         files = {"file": ("test.pdf", io.BytesIO(b"content"), "application/pdf")}
         res = await client.post("/api/v1/documents", files=files)
         assert res.status_code == 403
-        assert "Missing required scope" in res.json()["detail"]
+        assert "Missing required scope" in res.json()["message"]
     finally:
         app.dependency_overrides.pop(require_document_write, None)
         app.dependency_overrides.pop(require_document_read, None)

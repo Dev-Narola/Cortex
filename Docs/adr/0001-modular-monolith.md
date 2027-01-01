@@ -1,29 +1,33 @@
-# 1. Modular Monolith Architecture
+# ADR 0001: One program with clear modules
 
-Date: 2026-07-22
-
-## Status
-
-Accepted
+- Status: accepted
+- Date: 2026-07-22
 
 ## Context
 
-We are building a multi-tenant SaaS application that requires robust scaling, strict data isolation, and clear logical boundaries. While microservices offer independent deployability and scaling, they introduce immense operational complexity, network latency, and distributed transaction issues early in a project's lifecycle. Conversely, a traditional monolithic architecture can quickly devolve into a "big ball of mud" where boundaries blur, making the system difficult to maintain and evolve.
+Cortex has several subjects: people, documents, search, chat, agents. There are two usual ways to build that.
 
-We need an architecture that balances the deployment simplicity of a monolith with the strict domain boundaries of microservices.
+**Many small services.** Each subject is its own program. They can be deployed and scaled alone. But every call between them goes over the network and can fail, one change can touch three deployments, and data that belongs together is split over several databases.
+
+**One program.** Simple to run and to change. The danger is that after a year every file uses every other file.
+
+One person builds and runs Cortex, on one small server.
 
 ## Decision
 
-We will adopt a **Modular Monolith** architecture based on Domain-Driven Design (DDD) principles.
+One program, split inside into modules (`identity`, `ingestion`, `retrieval`, `conversation` and more, in `Cortex/src`). It runs as two processes from the same image: the API and the worker.
 
-- **Logical Isolation:** The application is split into strict, independent domains (e.g., `identity`, `ingestion`, `observability`).
-- **Physical Monolith:** These domains are compiled and deployed together as a single FastAPI application.
-- **Strict Boundaries:** Domains must not share internal state, bypass repositories, or directly access each other's database tables. Communication between domains must occur through well-defined application services or asynchronous events.
-- **Third-Party Libraries:** We use `FastAPI` as our web framework due to its strong typing, async support, and high performance.
+Clear borders do not hold by good will, so a script checks them in CI, `Cortex/scripts/architecture_check.py`:
+
+1. The `domain` layer imports no other layer.
+2. Only `interface` code imports `interface` code.
+3. No two modules import each other in a circle.
+
+A service may use its repository class directly. An abstract interface exists only where there are really several implementations: model providers, rerankers and file storage.
 
 ## Consequences
 
-- **Positive:** Deployment and local development remain simple (one service to run). Refactoring across domains is easier than in microservices since the code resides in a single repository.
-- **Positive:** We avoid the overhead of network serialization, distributed tracing, and complex orchestration for intra-system communication in the early phases.
-- **Negative:** We must be extremely disciplined in code reviews to prevent boundary bleed. If developers bypass interfaces to directly access another module's internal code, the modularity is compromised.
-- **Future:** If a specific domain (e.g., `ingestion`) requires disparate scaling profiles later, it can be extracted into a microservice with minimal friction because the logical boundaries are already enforced.
+- A change over several modules is one commit and one deploy.
+- One database transaction can cover several modules.
+- Everything restarts together. A bug that uses all memory in one module stops the others too.
+- The API and the worker can already run on different machines. To split more, `ingestion` would be the first, because it needs the most processor time.

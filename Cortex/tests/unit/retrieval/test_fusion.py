@@ -1,7 +1,8 @@
 import uuid
-import pytest
+
 from src.retrieval.application.query.reciprocal_rank_fusion import ReciprocalRankFusion
 from src.retrieval.domain.entities import SearchResult
+
 
 def test_rrf_ordering():
     # Define deterministic results (chunk IDs)

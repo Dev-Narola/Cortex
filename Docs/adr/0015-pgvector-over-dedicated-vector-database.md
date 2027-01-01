@@ -1,66 +1,42 @@
-# ADR-0015: pgvector over a dedicated vector database
+# ADR 0015: PostgreSQL for everything, also for vectors
 
-**Status:** Accepted (V3)
-**Date:** 2026-07-24
+- Status: accepted
+- Date: 2026-07-24, corrected 2026-12-30. Includes the former ADRs 0002 (PostgreSQL) and 0016 (HNSW index)
 
 ## Context
 
-V3 needs a place to store dense embeddings and run ANN queries.
-The candidates are:
-
-1. **pgvector** (PostgreSQL extension) — what we have.
-2. A dedicated vector database: Pinecone, Weaviate, Qdrant, Milvus.
-
-The blueprint explicitly says: *"start with pgvector and only
-consider a dedicated vector database later if there is a real
-operational reason."*
+Search by meaning needs a list of numbers, a vector, for each chunk, and a fast way to find the nearest ones. There are special databases for this: Pinecone, Qdrant, Weaviate, Milvus. PostgreSQL can do it too, with the extension `pgvector`.
 
 ## Decision
 
-Use **pgvector** with HNSW indexing for the V3 release.
+One PostgreSQL 16 database holds the users, the documents, the chunks, the vectors, the words for keyword search and the graph.
 
-### Why
+## Why
 
-1. **One database, one transaction.** Chunks, embeddings, and
-   their relational metadata (tenant, document) live in the
-   same Postgres row. A delete on the parent document cascades
-   to chunks and kg_entities in a single ACID transaction.
-   With a separate vector DB, deletion is a two-phase commit
-   that *will* leave orphans on partial failure.
-2. **Tenant isolation already lives in Postgres.** pgvector's
-   `WHERE tenant_id = :tenant_id` is the same WHERE clause we'd
-   write for any other table. No second authorisation layer to
-   get wrong.
-3. **No new operational surface.** pgvector is `CREATE EXTENSION`
-   on a Postgres 16 image; no new service to deploy, monitor,
-   back up, or version.
-4. **HNSW at our scale is fine.** pgvector's HNSW benchmarks
-   to < 50ms p95 on 1M vectors on a modest Postgres instance.
-   The project is at 0–100K vectors for the foreseeable future.
+- **Deleting is safe.** A document, its chunks and its vectors go away in one transaction. With two databases, one delete can work and the other can fail, and then deleted text can still be found.
+- **One access rule.** `WHERE tenant_id = ...` protects the vectors like every other table.
+- **One thing to run**, to back up and to understand.
 
-### When we'd revisit
+A special vector database is faster with many millions of vectors. Cortex is far from that.
 
-A dedicated vector DB becomes the right move when any of the
-following become real (not hypothetical):
+## The index
 
-* ANN p95 latency exceeds 100ms at expected production volume.
-* Multi-tenant isolation at the *vector* level becomes a
-  regulatory requirement (separate clusters per tenant).
-* The product needs metadata filtering on the *vector* side
-  that's awkward to express as a Postgres WHERE clause.
-* Embedding re-indexing time on a single Postgres instance
-  becomes a product bottleneck.
+Comparing a question with every chunk is exact, but slow when there are many. **HNSW** is an index that jumps through a network of near neighbours. It reads only a small part and finds almost always the right ones, but not always.
 
-Until one of those is true, the operational simplicity of
-pgvector wins.
+| Setting | Value | Meaning |
+|---|---|---|
+| Distance | cosine | Compares the direction of vectors, not their length |
+| `m` | 16 | Links for each vector |
+| `ef_construction` | 64 | How carefully the index is built |
+| `HNSW_EF_SEARCH` | 40 | How far a search looks. Never less than the number of results asked for |
+
+These are the default values of `pgvector`.
+
+**The problem with many workspaces.** The index covers all workspaces together, and the filter on `tenant_id` runs after it. If the 50 nearest chunks all belong to a big workspace, a small one gets nothing. So every query sets `hnsw.iterative_scan = strict_order`: the index then continues until enough rows are left after the filter. A live test proves this case.
 
 ## Consequences
 
-- **Indexing:** HNSW with ``m=16``, ``ef_construction=64``,
-  ``ef_search=40`` (configurable in ``src/core/config.py``).
-- **Distance metric:** cosine, with distance-to-similarity
-  conversion centralised in the repository (1 − distance).
-- **Migration story:** to swap to a dedicated vector DB later,
-  the swap is contained to the repositories
-  (``VectorSearchRepository``). The application code depends on
-  the port, not the implementation.
+- Vectors take memory on the same small server. `halfvec` halves the size of a vector; see [ADR 0032](0032-provider-recovery-halfvec-llm-reranker.md).
+- Many deletes make the index slower. It can be built again while the system runs; see [operations.md](../operations.md).
+- Speed and accuracy of the index have not been measured on our data.
+- Think again when vector queries become the slow part of a search, or when the index no longer fits in memory.

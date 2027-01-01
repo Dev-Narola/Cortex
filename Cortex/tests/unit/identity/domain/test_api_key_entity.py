@@ -5,13 +5,12 @@ Unit tests for the ApiKey domain entity.
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
 
 import pytest
 
 from src.identity.domain.entities import ApiKey
 from src.identity.infrastructure.security import hash_api_key
-from src.shared.exceptions import UnauthorizedException, ValidationException
+from src.shared.exceptions import ValidationException
 
 SAMPLE_HASH = hash_api_key("ctx_test_raw_key_value")
 
@@ -123,114 +122,14 @@ def test_scopes_cannot_have_empty_strings():
         )
 
 
-def test_revoked_key_is_invalid():
-    key = ApiKey.create(
-        tenant_id=_tenant_id(),
-        name="k",
-        key_hash=SAMPLE_HASH,
-    )
-    assert key.is_valid() is True
-    key.revoke()
-    assert key.is_valid() is False
-
-
-def test_revoked_key_assert_valid_raises():
-    key = ApiKey.create(
-        tenant_id=_tenant_id(),
-        name="k",
-        key_hash=SAMPLE_HASH,
-    )
-    key.revoke()
-    with pytest.raises(UnauthorizedException) as exc_info:
-        key.assert_valid()
-    assert "revoked" in exc_info.value.message
-
-
-def test_revoke_is_idempotent():
-    key = ApiKey.create(
-        tenant_id=_tenant_id(),
-        name="k",
-        key_hash=SAMPLE_HASH,
-    )
-    key.revoke()
-    first_revoke_at = key.revoked_at
-    key.revoke()  # second time
-    assert key.revoked_at == first_revoke_at
-
-
-def test_revoke_rejects_naive_datetime():
-    key = ApiKey.create(
-        tenant_id=_tenant_id(),
-        name="k",
-        key_hash=SAMPLE_HASH,
-    )
-    with pytest.raises(ValidationException):
-        key.revoke(datetime.now())
-
-
 # ---------------------------------------------------------------------------
 # Scopes
 # ---------------------------------------------------------------------------
 
 
-def test_has_scope_matches_exact_scope():
-    key = ApiKey.create(
-        tenant_id=_tenant_id(),
-        name="k",
-        key_hash=SAMPLE_HASH,
-        scopes=["documents:read", "search:read"],
-    )
-    assert key.has_scope("documents:read")
-    assert not key.has_scope("documents:write")
-
-
-def test_wildcard_scope_grants_all():
-    key = ApiKey.create(
-        tenant_id=_tenant_id(),
-        name="k",
-        key_hash=SAMPLE_HASH,
-        scopes=["*"],
-    )
-    assert key.has_scope("anything")
-    assert key.has_scope("documents:write")
-
-
-def test_assert_has_scope_raises_when_missing():
-    key = ApiKey.create(
-        tenant_id=_tenant_id(),
-        name="k",
-        key_hash=SAMPLE_HASH,
-        scopes=["documents:read"],
-    )
-    with pytest.raises(UnauthorizedException) as exc_info:
-        key.assert_has_scope("documents:write")
-    assert "documents:write" in exc_info.value.message
-
-
 # ---------------------------------------------------------------------------
 # Usage tracking
 # ---------------------------------------------------------------------------
-
-
-def test_record_usage_stamps_last_used_at():
-    key = ApiKey.create(
-        tenant_id=_tenant_id(),
-        name="k",
-        key_hash=SAMPLE_HASH,
-    )
-    now = datetime.now(UTC)
-    key.record_usage(now)
-    assert key.last_used_at == now
-
-
-def test_record_usage_rejects_naive_datetime():
-    key = ApiKey.create(
-        tenant_id=_tenant_id(),
-        name="k",
-        key_hash=SAMPLE_HASH,
-    )
-    with pytest.raises(ValidationException):
-        key.record_usage(datetime.now())
 
 
 # ---------------------------------------------------------------------------

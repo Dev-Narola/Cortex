@@ -1,21 +1,4 @@
-"""
-SQLAlchemy implementation of the observability repositories.
-
-V4 Phase 15 — audit log repository.
-
-The repository intentionally exposes **only** :meth:`append`
-and :meth:`list_for_tenant`. There is no ``update()`` or
-``delete()`` — the audit table is append-only by application
-contract, and the absence of those methods is what makes the
-contract enforceable.
-
-A future developer who needs to *correct* an audit row has
-to add the method to the
-:class:`src.observability.domain.ports.AuditRepository`
-protocol, the concrete implementation here, the SQLAlchemy
-model, and the route — four deliberate changes that any
-reviewer will spot.
-"""
+"""Database access for the audit log: append and read, never update or delete."""
 
 from __future__ import annotations
 
@@ -53,19 +36,13 @@ def _model_to_entity(m: AuditLogModel) -> AuditEvent:
 
 
 class AuditSqlRepository(AuditRepository):
-    """Sync SQLAlchemy implementation of :class:`AuditRepository`."""
+    """The audit log on a sync session. The caller commits."""
 
     def __init__(self, session: Session) -> None:
         self._session = session
 
     def append(self, event: AuditEvent) -> AuditEvent:
-        """Persist a single audit event.
-
-        This is the **only** write the audit pipeline is
-        allowed to perform. There is intentionally no
-        ``update()`` or ``delete()`` method on the
-        repository — the table is append-only.
-        """
+        """Add one event. This is the only write to the audit log."""
         model = AuditLogModel(
             id=event.id,
             tenant_id=event.tenant_id,
@@ -80,8 +57,9 @@ class AuditSqlRepository(AuditRepository):
             ip_address=event.ip_address,
             created_at=event.created_at,
         )
-        self._session.add(model)
-        self._session.flush()
+        # A failed write must not poison the caller's transaction.
+        with self._session.begin_nested():
+            self._session.add(model)
         return _model_to_entity(model)
 
     def list_for_tenant(
@@ -96,15 +74,7 @@ class AuditSqlRepository(AuditRepository):
         limit: int = 200,
         cursor: tuple[datetime, uuid.UUID] | None = None,
     ) -> list[AuditEvent]:
-        """
-        Read tenant audit events, newest first.
-
-        The route layer enforces the owner/admin RBAC
-        check; the repository enforces the *tenant*
-        scope (every query takes ``tenant_id`` as a
-        required keyword — there is no cross-tenant
-        list path).
-        """
+        """List a tenant's events, newest first. The route checks the caller's role."""
         stmt = (
             select(AuditLogModel)
             .where(AuditLogModel.tenant_id == tenant_id)
@@ -126,8 +96,7 @@ class AuditSqlRepository(AuditRepository):
             stmt = stmt.where(AuditLogModel.created_at < _as_utc(until))
         if cursor is not None:
             cursor_ts, cursor_id = cursor
-            # Newest-first ordering: the next page is
-            # strictly *older* than the cursor.
+            # Rows after the cursor; the id decides between equal timestamps.
             stmt = stmt.where(
                 or_(
                     AuditLogModel.created_at < cursor_ts,

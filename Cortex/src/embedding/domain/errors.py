@@ -1,19 +1,15 @@
-from src.shared.exceptions import CortexException
+from src.shared.exceptions import BaseAppException
 
-class EmbeddingError(CortexException):
-    """Base class for all embedding errors."""
+
+class EmbeddingError(BaseAppException):
     pass
+
 
 class TransientEmbeddingError(EmbeddingError):
-    """
-    Raised when an embedding operation fails but should be retried.
-    Examples: rate limits, temporary network timeouts, 5xx server errors.
-    """
+    """A retry may help: a rate limit, a timeout or a server error."""
     pass
 
+
 class PermanentEmbeddingError(EmbeddingError):
-    """
-    Raised when an embedding operation fails and should NOT be retried.
-    Examples: invalid API key, invalid model name, input text too long.
-    """
+    """A retry cannot help: a bad key, a retired model or a wrong vector size."""
     pass

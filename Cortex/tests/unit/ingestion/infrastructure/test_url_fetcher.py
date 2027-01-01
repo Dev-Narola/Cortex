@@ -7,6 +7,7 @@ import asyncio
 import httpx
 import pytest
 
+from src.ingestion.infrastructure import url_fetcher
 from src.ingestion.infrastructure.url_fetcher import UnsafeURLError, fetch_url, html_to_text
 
 PUBLIC_IP = "93.184.216.34"
@@ -114,3 +115,43 @@ def test_size_cap_and_unsupported_type(monkeypatch):
 def test_html_to_text_collapses_whitespace():
     title, text = html_to_text("<title> T </title><div>a</div>\n\n\n<div>b   c</div>")
     assert title == "T" and text == "a\n\nb c"
+
+
+@pytest.mark.parametrize("url", ["https://a.test:99999/", "http://[bad/", "https://a.test/"])
+def test_a_bad_address_or_a_dead_site_is_the_callers_error(url):
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused")
+
+    with pytest.raises(UnsafeURLError):
+        _fetch(url, handler=handler, mapping={"a.test": [PUBLIC_IP]})
+
+
+def test_a_dripping_server_hits_the_total_time_limit(monkeypatch):
+    monkeypatch.setattr(url_fetcher, "_TIMEOUT_SECONDS", 0.05)
+
+    async def drip():
+        while True:
+            yield b"x"
+            await asyncio.sleep(0.01)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"content-type": "text/plain"}, content=drip())
+
+    with pytest.raises(UnsafeURLError, match="longer than"):
+        _fetch("https://a.test/", handler=handler, mapping={"a.test": [PUBLIC_IP]})
+
+
+@pytest.mark.parametrize(
+    ("header", "meta"),
+    [("text/html; charset=windows-1251", ""), ("text/html", '<meta charset="windows-1251">')],
+)
+def test_pages_in_another_charset_and_without_a_closed_head(header, meta):
+    page = f"<html><head>{meta}<title>T</title><body>\u041f\u0440\u0438\u0432\u0435\u0442"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, headers={"content-type": header}, content=page.encode("windows-1251")
+        )
+
+    doc = _fetch("https://a.test/", handler=handler, mapping={"a.test": [PUBLIC_IP]})
+    assert doc.content.decode() == "\u041f\u0440\u0438\u0432\u0435\u0442"

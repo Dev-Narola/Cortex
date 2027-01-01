@@ -12,7 +12,6 @@ from scratch.
 from __future__ import annotations
 
 import uuid
-from unittest.mock import AsyncMock
 
 import pytest
 
@@ -79,13 +78,13 @@ async def test_context_manager_large_history_compacts():
     """
     manager = ContextWindowManager(
         llm_provider=_fake_llm(summary="merged summary"),
-        model_context_limit=50,
-        reservation_tokens=10,
+        model_context_limit=500,
+        reservation_tokens=55,
         recent_window=2,
     )
 
-    # 20 messages of 10 tokens each = 200 tokens; budget is 40.
-    messages = [_msg("user", f"turn {i}", token_count=10) for i in range(20)]
+    # 20 messages of 30 tokens each = 600 tokens; the budget is 445.
+    messages = [_msg("user", f"turn {i}", token_count=30) for i in range(20)]
 
     summary, recent = await manager.get_usable_context(messages, summary=None)
 
@@ -169,7 +168,14 @@ async def test_context_manager_llm_failure_keeps_previous_summary():
     assert recent[-1].content == "turn 4"
 
 
-# Reference the AsyncMock import so ``unittest.mock`` is exercised
-# on a no-op path; silences the unused-import warning some linters
-# raise.
-_ = AsyncMock
+@pytest.mark.asyncio
+async def test_kept_messages_stay_inside_the_budget():
+    manager = ContextWindowManager(
+        llm_provider=_fake_llm(), model_context_limit=1000, reservation_tokens=0
+    )
+    messages = [_msg("user", f"turn {i}", token_count=300) for i in range(6)]
+
+    _, recent = await manager.get_usable_context(messages, summary=None)
+
+    # The summary may take 375 of the 1000 tokens, so two messages fit.
+    assert [m.content for m in recent] == ["turn 4", "turn 5"]

@@ -1,14 +1,11 @@
-"""
-GraphQL resolvers for the Knowledge Graph bounded context.
-
-All resolvers are authenticated, validated, and strictly tenant-scoped.
-"""
+"""Knowledge graph resolvers: authenticated, tenant-scoped, read-only."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
-from typing import Any
+from collections.abc import Callable
 
 import strawberry
 from fastapi import Depends
@@ -16,7 +13,7 @@ from sqlalchemy.orm import Session
 from strawberry.fastapi import BaseContext
 from strawberry.types import Info
 
-from src.core.database import SessionLocal, get_db
+from src.core.database import get_db
 from src.core.dependencies import _bearer_token, _resolve_jwt_user
 from src.knowledge_graph.application.query.traversal import (
     GraphSearchService,
@@ -24,85 +21,37 @@ from src.knowledge_graph.application.query.traversal import (
 )
 from src.knowledge_graph.domain.entities import GraphEntity, GraphRelationship
 from src.knowledge_graph.domain.value_objects import EntityType, RelationshipType
-from src.knowledge_graph.infrastructure.repositories import (
-    GraphEntityRepository,
-    GraphRelationshipRepository,
-)
-from src.shared.exceptions import NotFoundException, UnauthorizedException, ValidationException
+from src.knowledge_graph.infrastructure.repositories import GraphEntityRepository
 
 
 class KGGraphQLContext(BaseContext):
-    """The GraphQL request context.
-
-    Carries the request-scoped database session and the
-    request object. The session comes from the FastAPI
-    ``get_db`` dependency, so it inherits any
-    ``app.dependency_overrides[get_db]`` registered by
-    the tests — the resolvers do not open their own
-    connections.
-    """
-
     def __init__(self, db: Session) -> None:
         super().__init__()
         self.db = db
+        # GraphQL resolves sibling fields at the same time; a Session serves
+        # one thread at a time.
+        self.lock = asyncio.Lock()
 
 
 async def _get_kg_context(db: Session = Depends(get_db)) -> KGGraphQLContext:
-    """The strawberry ``context_getter``.
-
-    Wired in :mod:`src.knowledge_graph.interface.graphql.schema`
-    so the resolvers see the FastAPI request-scoped
-    session and any dependency overrides.
-    """
     return KGGraphQLContext(db=db)
 
 
-def _get_tenant_id_from_info(info: Info) -> uuid.UUID:
-    """Extract and validate tenant_id from the GraphQL request authentication header.
+async def _read[T](info: Info, query: Callable[[Session, uuid.UUID], T]) -> T:
+    """Authenticate, then run ``query(db, tenant_id)`` off the event loop."""
+    context = info.context
 
-    The tenant is resolved by:
+    def work() -> T:
+        token = _bearer_token(context.request.headers.get("Authorization"))
+        _, tenant = _resolve_jwt_user(token, context.db)
+        return query(context.db, tenant.id)
 
-    1. Decoding the JWT bearer token (raises 401 on
-       failure).
-    2. Loading the user + tenant rows via the
-       request-scoped session.
-    3. Checking both are active.
+    async with context.lock:
+        return await asyncio.to_thread(work)
 
-    The session is ``info.context.db`` — the same
-    session the rest of the resolver uses — so the
-    identity lookup shares the request's transaction.
-    A fallback to a fresh ``SessionLocal()`` exists for
-    contexts that do not carry a session (e.g. when the
-    context_getter is not wired); in that case the
-    session is opened and closed locally.
-    """
-    request = info.context.request if hasattr(info.context, "request") else None
-    if request is None:
-        request = info.context.get("request") if hasattr(info.context, "get") else None
-    if request is None:
-        raise UnauthorizedException(message="Authentication required", code=401)
 
-    auth_header = request.headers.get("Authorization")
-    if not auth_header:
-        raise UnauthorizedException(message="Missing Authorization header", code=401)
-
-    token = _bearer_token(auth_header)
-
-    db = getattr(info.context, "db", None)
-    if db is None:
-        # No request-scoped session — fall back to a
-        # one-shot lookup. This path is the legacy
-        # shape and stays in place so the resolvers
-        # still work if the context_getter is ever
-        # removed.
-        db = SessionLocal()
-        try:
-            user, tenant = _resolve_jwt_user(token, db)
-            return tenant.id
-        finally:
-            db.close()
-    user, tenant = _resolve_jwt_user(token, db)
-    return tenant.id
+def _clamp(limit: int) -> int:
+    return max(1, min(limit, 200))
 
 
 @strawberry.type
@@ -163,14 +112,10 @@ class GraphPathGraphQL:
 
 
 async def resolve_entity(info: Info, id: uuid.UUID) -> GraphEntityGraphQL | None:
-    tenant_id = _get_tenant_id_from_info(info)
-    db = info.context.db
-    try:
-        repo = GraphEntityRepository(db)
-        entity = repo.get(tenant_id=tenant_id, entity_id=id)
-        return GraphEntityGraphQL.from_domain(entity) if entity else None
-    finally:
-        pass
+    entity = await _read(
+        info, lambda db, tenant: GraphEntityRepository(db).get(tenant_id=tenant, entity_id=id)
+    )
+    return GraphEntityGraphQL.from_domain(entity) if entity else None
 
 
 async def resolve_entities(
@@ -180,16 +125,15 @@ async def resolve_entities(
     limit: int = 50,
     offset: int = 0,
 ) -> list[GraphEntityGraphQL]:
-    tenant_id = _get_tenant_id_from_info(info)
-    db = info.context.db
-    search_svc = GraphSearchService(db)
-    etype = EntityType(entity_type) if entity_type else None
-    entities = search_svc.search_entities(
-        tenant_id=tenant_id,
-        query=query,
-        entity_type=etype,
-        limit=limit,
-        offset=offset,
+    entities = await _read(
+        info,
+        lambda db, tenant: GraphSearchService(db).search_entities(
+            tenant_id=tenant,
+            query=query,
+            entity_type=EntityType(entity_type) if entity_type else None,
+            limit=_clamp(limit),
+            offset=max(0, offset),
+        ),
     )
     return [GraphEntityGraphQL.from_domain(e) for e in entities]
 
@@ -200,17 +144,16 @@ async def resolve_relationships(
     type: str | None = None,
     limit: int = 50,
 ) -> list[RelationshipGraphQL]:
-    tenant_id = _get_tenant_id_from_info(info)
-    db = info.context.db
-    search_svc = GraphSearchService(db)
-    rtype = RelationshipType(type) if type else None
-    rels = search_svc.search_relationships(
-        tenant_id=tenant_id,
-        entity_id=entity_id,
-        relationship_type=rtype,
-        limit=limit,
+    relationships = await _read(
+        info,
+        lambda db, tenant: GraphSearchService(db).search_relationships(
+            tenant_id=tenant,
+            entity_id=entity_id,
+            relationship_type=RelationshipType(type) if type else None,
+            limit=_clamp(limit),
+        ),
     )
-    return [RelationshipGraphQL.from_domain(r) for r in rels]
+    return [RelationshipGraphQL.from_domain(r) for r in relationships]
 
 
 async def resolve_neighbors(
@@ -220,16 +163,15 @@ async def resolve_neighbors(
     type: str | None = None,
     limit: int = 50,
 ) -> list[GraphEntityGraphQL]:
-    tenant_id = _get_tenant_id_from_info(info)
-    db = info.context.db
-    traversal_svc = GraphTraversalService(db)
-    rtype = RelationshipType(type) if type else None
-    neighbors = traversal_svc.find_neighbors(
-        tenant_id=tenant_id,
-        entity_id=id,
-        direction=direction,
-        relationship_type=rtype,
-        limit=limit,
+    neighbors = await _read(
+        info,
+        lambda db, tenant: GraphTraversalService(db).find_neighbors(
+            tenant_id=tenant,
+            entity_id=id,
+            direction=direction,
+            relationship_type=RelationshipType(type) if type else None,
+            limit=_clamp(limit),
+        ),
     )
     return [GraphEntityGraphQL.from_domain(n) for n in neighbors]
 
@@ -240,14 +182,11 @@ async def resolve_path(
     target_id: uuid.UUID,
     max_depth: int = 3,
 ) -> GraphPathGraphQL | None:
-    tenant_id = _get_tenant_id_from_info(info)
-    db = info.context.db
-    traversal_svc = GraphTraversalService(db)
-    path = traversal_svc.find_shortest_path(
-        tenant_id=tenant_id,
-        source_id=source_id,
-        target_id=target_id,
-        max_depth=max_depth,
+    path = await _read(
+        info,
+        lambda db, tenant: GraphTraversalService(db).find_shortest_path(
+            tenant_id=tenant, source_id=source_id, target_id=target_id, max_depth=max_depth
+        ),
     )
     if not path:
         return None
@@ -264,83 +203,10 @@ async def resolve_related_entities(
     depth: int = 2,
     limit: int = 50,
 ) -> list[GraphEntityGraphQL]:
-    tenant_id = _get_tenant_id_from_info(info)
-    db = info.context.db
-    traversal_svc = GraphTraversalService(db)
-    entities = traversal_svc.find_related_entities(
-        tenant_id=tenant_id,
-        entity_id=id,
-        max_depth=depth,
-        limit=limit,
+    entities = await _read(
+        info,
+        lambda db, tenant: GraphTraversalService(db).find_related_entities(
+            tenant_id=tenant, entity_id=id, max_depth=depth, limit=_clamp(limit)
+        ),
     )
     return [GraphEntityGraphQL.from_domain(e) for e in entities]
-
-
-async def mutate_create_entity(
-    info: Info,
-    name: str,
-    entity_type: str,
-    description: str = "",
-    properties_json: str | None = None,
-) -> GraphEntityGraphQL:
-    tenant_id = _get_tenant_id_from_info(info)
-    db = info.context.db
-    try:
-        props = json.loads(properties_json) if properties_json else {}
-        entity = GraphEntity.create(
-            tenant_id=tenant_id,
-            name=name,
-            entity_type=EntityType(entity_type.lower()),
-            description=description,
-            properties=props,
-        )
-        repo = GraphEntityRepository(db)
-        created = repo.create(entity)
-        db.commit()
-        return GraphEntityGraphQL.from_domain(created)
-    except Exception:
-        db.rollback()
-        raise
-
-
-async def mutate_delete_entity(info: Info, id: uuid.UUID) -> bool:
-    tenant_id = _get_tenant_id_from_info(info)
-    db = info.context.db
-    try:
-        repo = GraphEntityRepository(db)
-        deleted = repo.delete(tenant_id=tenant_id, entity_id=id)
-        db.commit()
-        return deleted
-    except Exception:
-        db.rollback()
-        raise
-
-
-async def mutate_create_relationship(
-    info: Info,
-    source_entity_id: uuid.UUID,
-    target_entity_id: uuid.UUID,
-    relationship_type: str,
-    confidence: float = 1.0,
-    properties_json: str | None = None,
-) -> RelationshipGraphQL:
-    tenant_id = _get_tenant_id_from_info(info)
-    db = info.context.db
-    try:
-        props = json.loads(properties_json) if properties_json else {}
-        rel = GraphRelationship.create(
-            tenant_id=tenant_id,
-            source_entity_id=source_entity_id,
-            target_entity_id=target_entity_id,
-            relationship_type=RelationshipType(relationship_type.lower()),
-            confidence=confidence,
-            properties=props,
-        )
-        repo = GraphRelationshipRepository(db)
-        created = repo.create(rel)
-        db.commit()
-        return RelationshipGraphQL.from_domain(created)
-    except Exception:
-        db.rollback()
-        raise
-

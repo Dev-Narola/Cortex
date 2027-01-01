@@ -1,18 +1,6 @@
-"""
-Repositories for the conversation bounded context.
+"""Maps conversations and messages to rows, always within one tenant.
 
-* ``ConversationRepository`` — CRUD + listing for conversations.
-* ``ConversationMessageRepository`` — append + ordered read for messages.
-
-Both repositories accept an SQLAlchemy ``Session`` (sync) so they
-can be used by the existing V2 ingestion/test infrastructure. Async
-support is added at the FastAPI dependency layer (``get_async_db``)
-where the V3 RAG / WebSocket paths live — those code paths call
-``run_in_threadpool`` on the sync repo, which is fine because every
-query is bounded by a single transaction.
-
-Tenant isolation is enforced at the SQL level. Every method takes
-a ``tenant_id`` and every WHERE clause includes it.
+The caller commits. The repositories are sync, so async code runs them in a thread.
 """
 
 from __future__ import annotations
@@ -20,9 +8,8 @@ from __future__ import annotations
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime
-from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from src.conversation.domain.entities import Conversation, Message, MessageRole
@@ -33,16 +20,8 @@ from src.conversation.infrastructure.models import (
 from src.shared.exceptions import NotFoundException
 
 
-# ---------------------------------------------------------------------------
-# Mapping helpers
-# ---------------------------------------------------------------------------
-
-
 def _as_utc(value: datetime) -> datetime:
-    """
-    Re-attach UTC tzinfo if a DB round-trip dropped it (SQLite does
-    this; PostgreSQL preserves it).
-    """
+    """SQLite, used in tests, drops the time zone; the domain requires one."""
     if value.tzinfo is None:
         return value.replace(tzinfo=UTC)
     return value
@@ -82,30 +61,17 @@ def _message_to_model(msg: Message) -> ConversationMessageModel:
         token_count=msg.token_count,
         retrieved_chunk_ids=[str(c) for c in msg.retrieved_chunk_ids],
         model_name=msg.model_name,
-        cost_usd=msg.cost_usd,
         created_at=msg.created_at,
     )
 
 
 def _model_to_message(m: ConversationMessageModel) -> Message:
-    raw_ids = m.retrieved_chunk_ids or []
-    if isinstance(raw_ids, str):
-        # SQLite falls back to a JSON-encoded string. The
-        # ``with_variant`` call in models.py uses JSONB on
-        # Postgres (which auto-deserialises) and String on SQLite
-        # (which returns a string). We handle both.
-        import json
-
-        try:
-            raw_ids = json.loads(raw_ids)
-        except json.JSONDecodeError:
-            raw_ids = []
     chunk_ids: list[uuid.UUID] = []
-    for cid in raw_ids:
+    for cid in m.retrieved_chunk_ids or []:
         try:
             chunk_ids.append(uuid.UUID(str(cid)))
         except (ValueError, TypeError):
-            # Drop bogus entries — never trust the DB unconditionally.
+            # One bad id must not make the whole conversation unreadable.
             continue
     return Message.from_persistence(
         id=m.id,
@@ -116,23 +82,13 @@ def _model_to_message(m: ConversationMessageModel) -> Message:
         token_count=m.token_count,
         retrieved_chunk_ids=chunk_ids,
         model_name=m.model_name,
-        cost_usd=m.cost_usd,
         created_at=_as_utc(m.created_at),
     )
 
 
-# ---------------------------------------------------------------------------
-# ConversationRepository
-# ---------------------------------------------------------------------------
-
-
 class ConversationRepository:
-    """Persistence-layer operations for the ``conversations`` table."""
-
     def __init__(self, session: Session) -> None:
         self._session = session
-
-    # ---- writes ----
 
     def create(self, conversation: Conversation) -> Conversation:
         model = _conversation_to_model(conversation)
@@ -144,12 +100,7 @@ class ConversationRepository:
         self,
         conversation: Conversation,
     ) -> Conversation:
-        """
-        Persist changes to an existing conversation.
-
-        The ``tenant_id`` on the in-memory entity must match the
-        DB row. We refuse to write a cross-tenant update.
-        """
+        """Raises if the conversation belongs to another tenant than the stored row."""
         model = self._session.get(ConversationModel, conversation.id)
         if model is None:
             raise NotFoundException(
@@ -177,8 +128,6 @@ class ConversationRepository:
         self._session.flush()
         return True
 
-    # ---- reads ----
-
     def get_by_id(
         self,
         conversation_id: uuid.UUID,
@@ -198,15 +147,7 @@ class ConversationRepository:
         limit: int = 50,
         offset: int = 0,
     ) -> Sequence[Conversation]:
-        """
-        List a tenant's conversations, newest ``updated_at`` first.
-
-        ``user_id`` is an optional filter — when set, the list is
-        restricted to that user. The V3 RAG service always passes
-        the current user's id, so a user can only see their own
-        conversations even though the table is shared at the
-        tenant level.
-        """
+        """The most recently updated first. Without ``user_id``, those of all users."""
         stmt = (
             select(ConversationModel)
             .where(ConversationModel.tenant_id == tenant_id)
@@ -222,7 +163,7 @@ class ConversationRepository:
     def get_summary_state(
         self, conversation_id: uuid.UUID, *, tenant_id: uuid.UUID
     ) -> tuple[str | None, datetime | None]:
-        """Return ``(summary, summarized_through)``; ``(None, None)`` if not in tenant."""
+        """Return ``(summary, summarized_through)``, or two ``None`` if not found."""
         model = self._session.get(ConversationModel, conversation_id)
         if model is None or model.tenant_id != tenant_id:
             return None, None
@@ -240,50 +181,29 @@ class ConversationRepository:
         model = self._session.get(ConversationModel, conversation_id)
         if model is None or model.tenant_id != tenant_id:
             return
-        # Column (and entity) cap is 2048 chars; the summarizer is asked to stay under it.
+        # The column holds 2048 characters. The model is asked to stay below that.
         model.summary = summary[:2048]
         model.summarized_through = summarized_through
         self._session.flush()
 
     def count(self, tenant_id: uuid.UUID, *, user_id: uuid.UUID | None = None) -> int:
-        stmt = select(ConversationModel.id).where(
+        stmt = select(func.count()).select_from(ConversationModel).where(
             ConversationModel.tenant_id == tenant_id
         )
         if user_id is not None:
             stmt = stmt.where(ConversationModel.user_id == user_id)
-        return len(self._session.execute(stmt).scalars().all())
-
-
-# ---------------------------------------------------------------------------
-# ConversationMessageRepository
-# ---------------------------------------------------------------------------
+        return int(self._session.execute(stmt).scalar_one())
 
 
 class ConversationMessageRepository:
-    """
-    Append-only repository for messages.
-
-    There is no ``update`` or ``delete`` on messages — a chat log
-    is append-only by design. (A future "edit last message" feature
-    would add a separate ``amend`` path that creates a new
-    message and links the old one.)
-    """
+    """Messages are only added, never changed."""
 
     def __init__(self, session: Session) -> None:
         self._session = session
 
     def append(self, message: Message) -> Message:
-        """
-        Append a new message to a conversation.
-
-        The caller is responsible for ensuring the conversation
-        belongs to the same tenant as the message; this method
-        enforces the tenant_id match defensively.
-        """
-        # Defensive: the parent conversation must be in the same
-        # tenant as the message. We look it up here to surface a
-        # clear error early, rather than letting the FK constraint
-        # reject the insert.
+        """Add a message and move its conversation to the top of the list."""
+        # The foreign key would accept a conversation of another tenant.
         conversation = self._session.get(ConversationModel, message.conversation_id)
         if conversation is None or conversation.tenant_id != message.tenant_id:
             raise NotFoundException(
@@ -297,10 +217,7 @@ class ConversationMessageRepository:
         model = _message_to_model(message)
         self._session.add(model)
         self._session.flush()
-        # Bump the parent conversation's ``updated_at`` so the
-        # dashboard's "Recent chats" list reorders correctly. The
-        # ORM-level cascade doesn't cover this because it's a
-        # derived update, not a row deletion.
+        # The conversation list is sorted by this.
         conversation.updated_at = datetime.now(UTC)
         self._session.flush()
         return _model_to_message(model)
@@ -313,16 +230,10 @@ class ConversationMessageRepository:
         limit: int = 200,
         after: datetime | None = None,
     ) -> Sequence[Message]:
-        """
-        Load the most recent ``limit`` messages for a conversation,
-        oldest first (so callers can walk the timeline forward).
+        """Return the newest ``limit`` messages, oldest first.
 
-        Tenant scope is mandatory — there is no overload that
-        omits it.
+        ``after`` leaves out the messages that the summary already covers.
         """
-        # Pull newest ``limit`` then reverse to chronological order.
-        # The composite index ``(conversation_id, created_at)``
-        # makes both the top-N and the reverse cheap.
         stmt = (
             select(ConversationMessageModel)
             .where(ConversationMessageModel.conversation_id == conversation_id)
@@ -336,15 +247,6 @@ class ConversationMessageRepository:
         models.reverse()
         return [_model_to_message(m) for m in models]
 
-    def count_tokens(self, conversation_id: uuid.UUID, *, tenant_id: uuid.UUID) -> int:
-        """Sum of ``token_count`` over all messages in the conversation."""
-        from sqlalchemy import func
-
-        stmt = select(func.coalesce(func.sum(ConversationMessageModel.token_count), 0))
-        stmt = stmt.where(ConversationMessageModel.conversation_id == conversation_id)
-        stmt = stmt.where(ConversationMessageModel.tenant_id == tenant_id)
-        return int(self._session.execute(stmt).scalar_one())
-
 
 __all__ = [
     "ConversationMessageRepository",
@@ -354,8 +256,3 @@ __all__ = [
     "_model_to_conversation",
     "_model_to_message",
 ]
-
-
-# Quiet the type checker about unused imports — these are
-# re-exported for tests / debug paths.
-_ = Any

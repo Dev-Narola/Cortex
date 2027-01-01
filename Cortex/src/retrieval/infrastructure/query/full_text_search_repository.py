@@ -1,23 +1,15 @@
-"""
-Async full-text search repository.
+"""Search by keywords (PostgreSQL full text). Every query is for one tenant.
 
-Uses Postgres's ``tsvector`` / ``ts_rank`` for BM25-equivalent
-keyword scoring. Tenant isolation is enforced at the SQL level.
-
-The ``tsv`` column is populated by a database trigger (see
-``alembic/versions/371b75583fd6_add_chunk_vector_columns_and_indices.py``)
-that runs ``to_tsvector('english', content)`` on every insert/update,
-backed by a GIN index for fast lookup.
-
-Language configuration: hard-coded to ``english`` for V3. ADR-0014
-covers the multilingual decision (defer until we have a real need).
+``ts_rank`` counts words but does not weigh rare ones more, so this is not BM25.
+A database trigger fills the ``tsv`` column, always in English.
 """
 
 from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import desc, func, select
+from sqlalchemy import Text, cast, desc, func, select
+from sqlalchemy.dialects.postgresql import TSQUERY
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.ingestion.infrastructure.models import DocumentChunkModel, DocumentModel
@@ -25,7 +17,7 @@ from src.retrieval.domain.entities import SearchResult
 
 
 class FullTextSearchRepository:
-    """Async Postgres-tsvector adapter for the ``document_chunks`` table."""
+    """Keyword search over ``document_chunks``."""
 
     def __init__(
         self,
@@ -44,11 +36,11 @@ class FullTextSearchRepository:
         if not query or not query.strip():
             return []
 
-        # ``plainto_tsquery`` accepts natural-language input and
-        # AND-joins the tokens. ``to_tsquery`` is stricter and
-        # requires user-supplied boolean operators; we don't want
-        # to expose that surface to API callers in V3.
-        ts_query = func.plainto_tsquery(self._language, query)
+        # Match any word of the question: ``plainto_tsquery`` alone needs all of
+        # them in one chunk, which real questions rarely have. ``ts_rank`` still
+        # puts chunks with more of the words first.
+        all_words = func.plainto_tsquery(self._language, query)
+        ts_query = cast(func.replace(cast(all_words, Text), " & ", " | "), TSQUERY)
         rank_col = func.ts_rank(DocumentChunkModel.tsv, ts_query).label("rank")
 
         stmt = (

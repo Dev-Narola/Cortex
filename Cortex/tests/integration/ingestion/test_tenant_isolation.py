@@ -1,10 +1,12 @@
+from unittest.mock import Mock, patch
+
 import pytest
-import uuid
-from unittest.mock import patch, Mock
-from src.ingestion.infrastructure.models import DocumentModel, DocumentChunkModel
+
+from src.ingestion.domain.entities import Document, SourceType
+from src.ingestion.infrastructure.models import DocumentChunkModel
 from src.ingestion.infrastructure.repositories import DocumentRepository
 from src.ingestion.workers.tasks import ingest_document_task
-from src.ingestion.domain.entities import Document, DocumentStatus, SourceType
+
 
 def _make_document(tenant_id, user_id, mime_type="text/plain"):
     return Document.create(

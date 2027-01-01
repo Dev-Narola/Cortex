@@ -4,18 +4,18 @@ Security and tenant isolation unit tests for Knowledge Graph context.
 
 from __future__ import annotations
 
-import uuid
-
 import pytest
 
-from src.knowledge_graph.application.query.traversal import GraphSearchService, GraphTraversalService
+from src.knowledge_graph.application.query.traversal import (
+    GraphTraversalService,
+)
 from src.knowledge_graph.domain.entities import GraphEntity, GraphRelationship
 from src.knowledge_graph.domain.value_objects import EntityType, RelationshipType
 from src.knowledge_graph.infrastructure.repositories import (
     GraphEntityRepository,
     GraphRelationshipRepository,
 )
-from src.shared.exceptions import NotFoundException, UnauthorizedException, ValidationException
+from src.shared.exceptions import NotFoundException
 
 
 def test_tenant_cannot_read_other_tenant_entity(db_session, tenant_id, second_tenant_id):
@@ -26,19 +26,6 @@ def test_tenant_cannot_read_other_tenant_entity(db_session, tenant_id, second_te
     # Reading with second_tenant_id should return None
     found = repo.get(tenant_id=second_tenant_id, entity_id=e.id)
     assert found is None
-
-
-def test_tenant_cannot_delete_other_tenant_entity(db_session, tenant_id, second_tenant_id):
-    repo = GraphEntityRepository(db_session)
-    e = repo.create(GraphEntity.create(tenant_id=tenant_id, name="SecretA", entity_type=EntityType.CONCEPT))
-    db_session.commit()
-
-    # Deleting with second_tenant_id should return False
-    deleted = repo.delete(tenant_id=second_tenant_id, entity_id=e.id)
-    assert deleted is False
-
-    # Original entity still exists
-    assert repo.get(tenant_id=tenant_id, entity_id=e.id) is not None
 
 
 def test_graph_traversal_never_crosses_tenant_boundary(db_session, tenant_id, second_tenant_id):

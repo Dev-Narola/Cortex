@@ -20,17 +20,11 @@ from sqlalchemy.orm import sessionmaker
 
 from src.core.database import Base
 
-
 # Import every model that the V6 contexts touch so
 # ``Base.metadata.create_all`` knows about every table.
 # The list is explicit (rather than ``import src.*``)
 # so a missing import surfaces as a real error at
 # import time, not a missing table at create-time.
-from src.identity.infrastructure import models as _identity_models  # noqa: F401
-from src.agents.infrastructure import models as _agents_models  # noqa: F401
-from src.tools.infrastructure import models as _tools_models  # noqa: F401
-from src.execution.infrastructure import models as _execution_models  # noqa: F401
-from src.limits.infrastructure import models as _limits_models  # noqa: F401
 
 
 @pytest.fixture

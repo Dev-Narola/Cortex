@@ -1,83 +1,38 @@
-# ADR-0021: Conversation context management
+# ADR 0021: Old messages become a summary
 
-**Status:** Accepted (V3)
-**Date:** 2026-07-24
+- Status: accepted
+- Date: 2026-07-24, corrected 2026-12-30
 
 ## Context
 
-Modern LLMs have a fixed context window (8K–200K tokens
-depending on the model). A long conversation can blow that
-window if we just keep appending messages. The V3 spec
-requires summarisation when the conversation exceeds the
-model's usable context window.
+A model remembers nothing. Every call must send the whole conversation again. That costs more with each message, and at some point the text is too long for the model.
 
 ## Decision
 
-Cortex's ``ContextWindowManager`` (in
-``src/conversation/application/context_manager.py``)
-implements a **summary-replacement** strategy:
+The class `ContextWindowManager` in `Cortex/src/conversation/application/context_manager.py` gives the history a budget:
 
-1. **Token budget:** the model's context window minus a
-   reservation for system prompt, retrieved sources, and
-   the upcoming assistant response.
-2. **If the recent-message + summary tokens fit:** use
-   them as-is.
-3. **If they don't fit:** compact the oldest messages
-   (everything except the most recent ``recent_window``,
-   default 15) into a *new* summary. The new summary is
-   built from the **old summary** plus the **newly
-   compacted messages** — not the whole conversation.
+- `LLM_CONTEXT_WINDOW_TOKENS` (16,000) is the size of one prompt.
+- `LLM_RESERVATION_TOKENS` (4,000) of it is kept for the rules, the sources and the answer.
+- So **12,000 tokens** are for the history.
 
-### Why summary-replacement, not summary-rewrite
+While the history fits, it is sent as it is. When it does not fit:
 
-A naive implementation re-summarises the whole conversation
-every time the budget overflows. The cost grows linearly
-with conversation length. A summary-replacement strategy
-is constant-time: the LLM only ever sees a fixed-size
-``old_summary + new_turns`` payload, no matter how long the
-conversation has been going.
+1. The newest messages stay word for word: as many as fit, at most 15.
+2. All older ones are merged into a summary of at most 1,500 characters.
+3. The summary is saved, with the time of the last message in it. The next question starts from there.
 
-### Why a recent window
+The next time, only the **new** old messages are merged into the existing summary. The whole conversation is never summarised again, so the cost does not grow with its length.
 
-The most recent messages are the ones that *carry
-contextual meaning* — "turn left at the third light" only
-makes sense if the assistant remembers which light. The
-older messages can be summarised without losing much.
+Tokens are guessed: 4 characters are one token. An exact count would need the tokenizer of each model.
 
-The default window is 15 messages (~3-4 turns of back-and-
-forth). This is large enough to handle meaningful follow-up
-questions, small enough that the budget still has plenty of
-room for retrieved sources and the response.
+## Why not the alternatives
 
-### Token counting
-
-We use ``tiktoken`` (the OpenAI BPE tokenizer) when
-available, falling back to a 4-chars-per-token heuristic.
-The exact count is not load-bearing; what matters is
-that the math is **conservative** — under-counting tokens
-is far worse than over-counting them.
-
-### Failure policy
-
-If the LLM call to summarise fails, ``ContextWindowManager``
-keeps the *previous* summary and trims the recent window to
-fit. The conversation continues with a slightly over-budget
-context rather than failing the turn.
+- **Forget old messages**: simple, but the model then forgets what the user said at the beginning.
+- **Search in old messages**: more exact, but it needs vectors for every message. Conversations here are not that long.
 
 ## Consequences
 
-- The ``Conversation`` entity carries a ``summary`` field.
-  Persisted on every compaction, loaded by the RAG service
-  on every turn.
-- The summarisation call goes through the standard
-  ``LLMProvider`` port — no special-case LLM call, no
-  different rate limit.
-- The manager is **stateless** w.r.t. the conversation
-  (no in-memory cache). Every call rebuilds from
-  ``(summary, messages)``. This makes the manager safe to
-  use across multiple worker processes.
-- The summarisation is triggered by the **RAG service**
-  inside the request path, not in a background job. The
-  latency cost of the LLM call (~200–500ms) is on the
-  critical path; we accept that for V3 because the rate of
-  compaction is low (every few hundred messages).
+- A summary loses details, and a small mistake in it stays.
+- If the summary call fails, the old summary is used and the messages in between are missing from that one prompt. The user still gets an answer.
+- The guess of 4 characters is good for English and too low for languages such as Hindi or Chinese. The reservation gives some room for that.
+- The user always sees all messages. The summary is only for the model.

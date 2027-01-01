@@ -1,30 +1,8 @@
-"""
-WebSocket route for streaming RAG conversations.
+"""``/ws/conversations/{conversation_id}``: the chat.
 
-Endpoint: ``/ws/conversations/{conversation_id}``.
-
-Authentication: JWT bearer token, supplied either via the
-``Authorization: Bearer …`` header (the standard for the rest of
-the API) or via a ``?token=…`` query parameter. Query-param auth
-is included because browser WebSocket APIs can't easily set
-headers — both paths are accepted, both are validated through
-the same ``_resolve_jwt_user`` path so neither is weaker than
-the other.
-
-Tenant isolation: the route refuses the connection (close code
-``4403``) when the conversation does not belong to the
-authenticated user's tenant, or when the user is not the
-conversation's owner. There is no "share a conversation" path
-in V3.
-
-Protocol: see ``interface/websocket/handlers.py`` for the
-envelope shapes. The flow on a successful message is:
-
-    client → {"type": "message", "content": "…"}
-    server → message_start
-    server → token   (× N)
-    server → citation (× M, in numerical order)
-    server → message_complete
+The JWT comes in the ``Authorization`` header or as ``?token=``, because a browser
+cannot set headers on a WebSocket. Only the owner of the conversation may connect.
+The messages are described in ``handlers.py``.
 """
 
 from __future__ import annotations
@@ -32,10 +10,12 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import uuid
+from contextlib import aclosing
 from typing import Any
 
-from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
@@ -53,43 +33,36 @@ from src.conversation.interface.websocket.handlers import (
     make_token,
     parse_client_message,
 )
+from src.core.config import settings
 from src.core.database import get_db
 from src.core.dependencies import (
     _resolve_jwt_user,
     build_answer_query_service,
     get_async_db,
+    load_active_user,
 )
+from src.limits.infrastructure.request_limits import enforce, enforce_token_budget
 from src.shared.exceptions import UnauthorizedException
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/ws/conversations", tags=["websocket"])
 
-# WebSocket close codes that mean *the client's fault*. RFC 6455
-# reserves 4000-4999 for application use; we pick 4401 / 4403 to
-# mirror HTTP 401 / 403 semantics so logs and clients have a
-# consistent vocabulary.
+# 4000-4999 is free for applications. These mirror HTTP 401, 403, 400 and 429.
 _CLOSE_UNAUTHORIZED = 4401
 _CLOSE_FORBIDDEN = 4403
 _CLOSE_BAD_REQUEST = 4400
+_CLOSE_RATE_LIMITED = 4429
 
-
-# ---------------------------------------------------------------------------
-# Auth helpers
-# ---------------------------------------------------------------------------
+# gpt-oss models sometimes write 【1】 instead of [1].
+_HAS_CITATION = re.compile(r"[\[【](?:source\s*)?\d", re.IGNORECASE)
 
 
 async def _authenticate(
     websocket: WebSocket,
     db: Session,
 ) -> tuple[Any, Any] | None:
-    """
-    Validate the JWT from the request and resolve ``(user, tenant)``.
-
-    Tries the ``Authorization: Bearer …`` header first, then a
-    ``?token=…`` query parameter. Returns ``None`` after closing
-    the connection on auth failure so the caller can early-return.
-    """
+    """Return ``(user, tenant)``, or close the socket and return ``None``."""
     token: str | None = None
     auth = websocket.headers.get("Authorization")
     if auth and auth.lower().startswith("bearer "):
@@ -102,16 +75,15 @@ async def _authenticate(
         return None
 
     try:
-        # ``_resolve_jwt_user`` is sync (it talks to the sync
-        # session via ``get_db``). We bridge through
-        # ``asyncio.to_thread`` so the WebSocket loop doesn't
-        # block. The DB hit is bounded (one user + one tenant
-        # row) so the latency cost is negligible.
-        user_tenant = await asyncio.to_thread(_resolve_jwt_user, token, db)
+        user_tenant: tuple[Any, Any] = await asyncio.to_thread(_resolve_jwt_user, token, db)
     except UnauthorizedException as exc:
         logger.info("WebSocket auth failed: %s", exc.message)
         await websocket.send_json(make_error("UNAUTHORIZED", exc.message))
         await websocket.close(code=_CLOSE_UNAUTHORIZED)
+        return None
+    except HTTPException as exc:
+        await websocket.send_json(_rate_limited(exc))
+        await websocket.close(code=_CLOSE_RATE_LIMITED)
         return None
     except Exception as exc:  # noqa: BLE001
         logger.exception("WebSocket auth unexpected error: %s", exc)
@@ -122,9 +94,16 @@ async def _authenticate(
     return user_tenant
 
 
-# ---------------------------------------------------------------------------
-# Route
-# ---------------------------------------------------------------------------
+def _rate_limited(exc: HTTPException) -> dict:
+    detail: dict[str, Any] = exc.detail if isinstance(exc.detail, dict) else {}
+    return make_error("RATE_LIMITED", str(detail.get("message", exc.detail)))
+
+
+def _check_turn(user_id: uuid.UUID, tenant_id: uuid.UUID, db: Session) -> None:
+    """One socket can carry many questions: check the account and limits for each."""
+    load_active_user(user_id, tenant_id, db)
+    enforce("chat", str(user_id), settings.CHAT_MESSAGES_PER_MINUTE)
+    enforce_token_budget(db, tenant_id)
 
 
 @router.websocket("/{conversation_id}")
@@ -135,8 +114,7 @@ async def websocket_endpoint(
     sync_db: Session = Depends(get_db),
 ) -> None:
     await websocket.accept()
-    # The identity/conversation repositories are sync and get ``sync_db``
-    # (used from worker threads); search uses the async session.
+    # The repositories are sync: they use ``sync_db`` in threads. Search is async.
     await _serve(websocket, conversation_id, db, sync_db)
 
 
@@ -146,13 +124,11 @@ async def _serve(
     db: AsyncSession,
     sync_db: Session,
 ) -> None:
-    # 1) Authenticate.
     user_tenant = await _authenticate(websocket, sync_db)
     if user_tenant is None:
         return
     user, tenant = user_tenant
 
-    # 2) Tenant-isolated conversation load.
     conv_repo = ConversationRepository(sync_db)
     conversation = await asyncio.to_thread(
         conv_repo.get_by_id, conversation_id, tenant_id=tenant.id
@@ -164,10 +140,11 @@ async def _serve(
         await websocket.close(code=_CLOSE_FORBIDDEN)
         return
 
-    # 3) Per-connection RAG service.
+    # An idle tab must not hold a pooled connection.
+    await asyncio.to_thread(sync_db.rollback)
+
     answer_service: AnswerQueryService = build_answer_query_service(db, sync_db)
 
-    # 4) Message loop.
     try:
         while True:
             raw_text = await websocket.receive_text()
@@ -189,14 +166,29 @@ async def _serve(
                 await websocket.close(code=_CLOSE_BAD_REQUEST)
                 return
 
-            content = payload["content"]
-            await _handle_one_turn(
-                websocket=websocket,
-                db=sync_db,
-                answer_service=answer_service,
-                conversation=conversation,
-                user_content=content,
-            )
+            try:
+                await asyncio.to_thread(_check_turn, user.id, tenant.id, sync_db)
+            except UnauthorizedException as exc:
+                await websocket.send_json(make_error("UNAUTHORIZED", exc.message))
+                await websocket.close(code=_CLOSE_UNAUTHORIZED)
+                return
+            except HTTPException as exc:
+                # The limit check read the database: give the connection back.
+                await asyncio.to_thread(sync_db.rollback)
+                await websocket.send_json(_rate_limited(exc))
+                continue
+
+            try:
+                await _handle_one_turn(
+                    websocket=websocket,
+                    db=sync_db,
+                    answer_service=answer_service,
+                    conversation=conversation,
+                    user_content=payload["content"],
+                )
+            finally:
+                await db.rollback()
+                await asyncio.to_thread(sync_db.rollback)
     except WebSocketDisconnect:
         logger.info(
             "WebSocket disconnected: tenant=%s conversation=%s",
@@ -214,12 +206,10 @@ async def _handle_one_turn(
     conversation: Any,
     user_content: str,
 ) -> None:
-    """
-    Handle a single user message: persist it, stream the assistant
-    response, emit citations, persist the assistant message.
+    """Save the question, stream the answer, save it and send its citations.
 
-    Failures in any step emit an ``error`` envelope and return —
-    the outer loop continues so the client can keep asking.
+    A failure sends an ``error`` frame. The socket stays open, so the user can ask
+    again.
     """
     msg_repo = ConversationMessageRepository(db)
     user_message = Message.create(
@@ -242,47 +232,38 @@ async def _handle_one_turn(
 
     collected_tokens: list[str] = []
     citations: list[Citation] = []
-    generation_failed = False
+    failure: Exception | None = None
 
     try:
-        async for event in answer_service.stream_answer(
-            tenant_id=conversation.tenant_id,
-            conversation_id=conversation.id,
-            user_id=conversation.user_id,
-            query=user_content,
-        ):
-            kind = event.get("kind")
-            if kind == "token":
-                token = str(event.get("content", ""))
-                if token:
-                    collected_tokens.append(token)
-                    await websocket.send_json(make_token(token))
-            elif kind == "citation":
-                # Sent once, after the tokens (see protocol in handlers.py).
-                citation = event.get("citation")
-                if isinstance(citation, Citation):
-                    citations.append(citation)
-            # ``event`` may also be a plain token string (legacy
-            # fallback). Treat that as a token.
-            elif isinstance(event, str):
-                if event:
-                    collected_tokens.append(event)
-                    await websocket.send_json(make_token(event))
-            else:
-                logger.debug("Ignoring unknown stream event: %r", event)
-    except Exception as exc:  # noqa: BLE001
-        logger.exception("Generation failed: %s", exc)
-        generation_failed = True
-        try:
-            await websocket.send_json(
-                make_error("GENERATION_FAILED", str(exc))
+        # aclosing: after a lost connection the stream must record its usage before
+        # the code below uses the same session in a thread.
+        async with aclosing(
+            answer_service.stream_answer(
+                tenant_id=conversation.tenant_id,
+                conversation_id=conversation.id,
+                user_id=conversation.user_id,
+                query=user_content,
             )
-        except Exception:  # noqa: BLE001 - client may have disconnected mid-send
-            pass
+        ) as events:
+            async for event in events:
+                if event["kind"] == "token":
+                    collected_tokens.append(event["content"])
+                    await websocket.send_json(make_token(event["content"]))
+                elif event["kind"] == "citation":
+                    citations.append(event["citation"])  # sent once, after the tokens
+        if not "".join(collected_tokens).strip():
+            raise RuntimeError("the model returned an empty answer")
+    except Exception as exc:  # noqa: BLE001 - reported below, after saving
+        failure = exc
 
-    if not generation_failed:
-        full_content = "".join(collected_tokens)
+    # Save even a cut-off answer: the user may have read it before the
+    # connection or the provider failed.
+    full_content = "".join(collected_tokens)
+    if not _HAS_CITATION.search(full_content):
+        citations = []  # "not in the sources" must not show five source cards
+    if full_content.strip():
         assistant_message = Message.create(
+            id=assistant_id,
             conversation_id=conversation.id,
             tenant_id=conversation.tenant_id,
             role=MessageRole.ASSISTANT,
@@ -294,32 +275,35 @@ async def _handle_one_turn(
         try:
             await asyncio.to_thread(_append_and_commit, db, msg_repo, assistant_message)
         except Exception as exc:  # noqa: BLE001
+            # shortcut: the answer was shown but is missing from history; add a
+            # retry if this log line ever appears in production.
             logger.exception("Failed to persist assistant message: %s", exc)
-            # We still send message_complete so the client knows
-            # the turn ended; the assistant message will be
-            # retried by a background reconciliation job (V4).
 
-        # Re-emit citations in the canonical [1], [2] order so
-        # the client can render the answer with inline markers
-        # that point at exactly the right citation.
-        for index, citation in enumerate(citations, start=1):
-            await websocket.send_json(
-                make_citation(
-                    document_id=citation.document_id,
-                    chunk_id=citation.chunk_id,
-                    document_title=citation.document_title,
-                    chunk_index=citation.chunk_index,
-                    score=citation.score,
-                    excerpt=citation.excerpt,
-                )
+    if isinstance(failure, WebSocketDisconnect):
+        raise failure
+    if failure is not None:
+        # The exception text can name hosts, models or SQL: log it, don't send it.
+        logger.error("Generation failed", exc_info=failure)
+        await websocket.send_json(
+            make_error(
+                "GENERATION_FAILED",
+                "Something went wrong while answering. Please try again in a moment.",
             )
+        )
+        return
 
-        await websocket.send_json(make_message_complete(assistant_id))
-
-
-# ---------------------------------------------------------------------------
-# Internal helpers
-# ---------------------------------------------------------------------------
+    for citation in citations:
+        await websocket.send_json(
+            make_citation(
+                document_id=citation.document_id,
+                chunk_id=citation.chunk_id,
+                document_title=citation.document_title,
+                chunk_index=citation.chunk_index,
+                score=citation.score,
+                excerpt=citation.excerpt,
+            )
+        )
+    await websocket.send_json(make_message_complete(assistant_id))
 
 
 def _append_and_commit(db: Session, repo: ConversationMessageRepository, message: Message) -> None:
@@ -332,12 +316,7 @@ def _append_and_commit(db: Session, repo: ConversationMessageRepository, message
 
 
 def _rough_token_count(text: str) -> int:
-    """
-    Rough token estimate. 1 token ≈ 4 chars of English; good enough
-    for a per-message cost hint. The proper tiktoken-based counter
-    is used by ``ContextWindowManager`` for the model's actual
-    context budget.
-    """
+    """About 4 characters per token: good enough for the history budget."""
     if not text:
         return 0
     return max(1, len(text) // 4)

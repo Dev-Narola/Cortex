@@ -1,29 +1,25 @@
+import codecs
 import uuid
 
 from src.ingestion.domain.entities import ParsedDocument
 from src.ingestion.infrastructure.parser import DocumentParser
 
 
-class TextParser(DocumentParser):
-    def parse(self, document_id: uuid.UUID, file_bytes: bytes, mime_type: str) -> ParsedDocument:
-        if mime_type != "text/plain":
-            raise ValueError(f"Unsupported MIME type for TXT parser: {mime_type}")
+def _decode(data: bytes) -> str:
+    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):  # Notepad's "Unicode"
+        return data.decode("utf-16", errors="replace")
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return data.decode("latin-1")
 
-        # Attempt to decode with multiple encodings
-        encodings = ['utf-8-sig', 'utf-8', 'latin-1']
-        text = ""
-        for enc in encodings:
-            try:
-                text = file_bytes.decode(enc)
-                break
-            except UnicodeDecodeError:
-                continue
-        
-        # Normalize line endings
-        text = text.replace('\r\n', '\n').replace('\r', '\n')
-        
-        metadata = {
-            "parser": "text"
-        }
-        
-        return ParsedDocument(document_id=document_id, text=text, metadata=metadata)
+
+class TextParser(DocumentParser):
+    mime_type = "text/plain"
+    name = "text"
+
+    def parse(self, document_id: uuid.UUID, file_bytes: bytes, mime_type: str) -> ParsedDocument:
+        if mime_type != self.mime_type:
+            raise ValueError(f"Unsupported MIME type for {self.name} parser: {mime_type}")
+        text = _decode(file_bytes).replace("\r\n", "\n").replace("\r", "\n")
+        return ParsedDocument(document_id=document_id, text=text, metadata={"parser": self.name})

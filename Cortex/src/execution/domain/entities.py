@@ -1,27 +1,4 @@
-"""
-Domain entities for the execution bounded context.
-
-An :class:`AgentRun` is the *event* of an agent firing in
-response to a user request. It is the runtime counterpart
-to the persistent :class:`~src.agents.domain.entities.Agent`
-*definition* — the agent changes slowly and is owned by the
-tenant; the run changes quickly and is owned by the system.
-
-A run carries:
-
-* a snapshot of the agent configuration it was started
-  with (so a historical run is reproducible even if the
-  agent has been edited since),
-* the steps it took (each step is one LLM call + the
-  tool calls that followed),
-* the final output, and
-* the lifecycle status (started → running → completed /
-  failed / stopped).
-
-Per the project's hexagonal rule, this module has no
-imports from FastAPI, SQLAlchemy, or any infrastructure
-concern.
-"""
+"""A run: one execution of an agent, with its steps, its output and its status."""
 
 from __future__ import annotations
 
@@ -32,8 +9,8 @@ from enum import Enum
 from typing import Any, Self
 
 
-class AgentRunStatus(str, Enum):  # noqa: UP042
-    """Lifecycle of an :class:`AgentRun`."""
+class AgentRunStatus(str, Enum):
+    """Life of a run; the last three are final."""
 
     STARTED = "started"
     RUNNING = "running"
@@ -43,39 +20,20 @@ class AgentRunStatus(str, Enum):  # noqa: UP042
 
     @property
     def is_terminal(self) -> bool:
-        """A terminal run is one that will not transition further."""
+        """True when the run has ended."""
         return self in (
             AgentRunStatus.COMPLETED,
             AgentRunStatus.FAILED,
             AgentRunStatus.STOPPED,
         )
 
-    @property
-    def is_active(self) -> bool:
-        """An active run is one the executor is still working on."""
-        return self in (AgentRunStatus.STARTED, AgentRunStatus.RUNNING)
-
-
-# ---------------------------------------------------------------------------
-# Step — one LLM call (and any tool calls that followed within the same step)
-# ---------------------------------------------------------------------------
-
 
 @dataclass(frozen=True, slots=True)
 class AgentStep:
-    """A single iteration of the agent loop.
+    """One round of the loop: a model answer and the tool calls that followed.
 
-    The ``output`` is whatever the LLM returned at the end
-    of the step — text for a "finished" step, or a tool call
-    for a "tool-required" step. ``tool_calls`` is the list
-    of tools the LLM asked to invoke *within* this step;
-    for the canonical "retrieve, then answer" flow, the
-    first step has one tool call (``knowledge_search``)
-    and the second has zero.
-
-    ``error`` is populated only when the step failed (e.g.
-    a tool raised). A step that completed cleanly has
-    ``error=None``.
+    Each entry of ``tool_calls`` holds the call's id, name, arguments and result.
+    ``error`` is set on the last step of a run that failed or was stopped.
     """
 
     iteration: int
@@ -117,39 +75,25 @@ class AgentStep:
         )
 
 
-# ---------------------------------------------------------------------------
-# AgentRun
-# ---------------------------------------------------------------------------
-
-
 @dataclass(frozen=True, slots=True)
 class AgentRun:
-    """A single execution of an :class:`~src.agents.domain.entities.Agent`."""
+    """One execution of an agent. Instances never change; each update is a copy."""
 
     id: uuid.UUID
     agent_id: uuid.UUID
     tenant_id: uuid.UUID
-    # The user who triggered the run. The audit log ties
-    # the run back to a specific identity, even when the
-    # agent is shared across the tenant.
+    # Who started the run.
     user_id: uuid.UUID
-    # The user-supplied goal. Stored verbatim; the
-    # executor formats it into the LLM prompt.
+    # The user's message, as it was sent.
     input: str
-    # The run's final output. Populated only when the run
-    # reaches the ``COMPLETED`` state.
+    # Empty unless the run completed.
     output: str = ""
     status: AgentRunStatus = AgentRunStatus.STARTED
     steps: tuple[AgentStep, ...] = ()
     started_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     completed_at: datetime | None = None
-    # Total tokens consumed by the run across all LLM
-    # calls. Updated as the loop runs; surfaced in the
-    # usage-event and audit-log records when the run
-    # completes.
+    # Over all model calls of the run.
     total_tokens: int = 0
-
-    # ----- factories --------------------------------------------------------
 
     @classmethod
     def start(
@@ -187,15 +131,13 @@ class AgentRun:
         input: str,
         output: str,
         status: str | AgentRunStatus,
-        steps: list[dict[str, Any]] | tuple[AgentStep, ...],
+        steps: list[dict[str, Any]],
         started_at: datetime,
         completed_at: datetime | None,
         total_tokens: int,
     ) -> Self:
         if isinstance(status, str):
             status = AgentRunStatus(status)
-        if steps and isinstance(steps[0], dict):
-            steps = tuple(AgentStep.from_dict(s) for s in steps)
         return cls(
             id=id,
             agent_id=agent_id,
@@ -204,15 +146,13 @@ class AgentRun:
             input=input,
             output=output,
             status=status,
-            steps=steps,
+            steps=tuple(AgentStep.from_dict(s) for s in steps),
             started_at=started_at,
             completed_at=completed_at,
             total_tokens=total_tokens,
         )
 
-    # ----- transitions -----------------------------------------------------
-
-    def mark_running(self, *, now: datetime | None = None) -> Self:
+    def mark_running(self) -> Self:
         if self.status is not AgentRunStatus.STARTED:
             return self
         return replace(self, status=AgentRunStatus.RUNNING)
@@ -232,9 +172,7 @@ class AgentRun:
         )
 
     def fail(self, *, error: str, now: datetime | None = None) -> Self:
-        # The error message is appended to the run as a
-        # "failed step" so the audit log has the reason
-        # even if ``output`` is empty.
+        # A last step carries the reason, so readers of the run can see it.
         failed_step = AgentStep(
             iteration=len(self.steps) + 1,
             output="",

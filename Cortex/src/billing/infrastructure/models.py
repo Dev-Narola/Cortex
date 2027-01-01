@@ -1,12 +1,4 @@
-"""
-SQLAlchemy ORM models for the billing bounded context.
-
-Single table, ``usage_events``, matching the column shape in
-``Docs/database.md`` and the database blueprint that the V3
-plan called out as a forward-declared table. The
-:func:`__repr__` is intentionally terse — these rows are
-high-volume and verbose reprs hurt in pdb sessions.
-"""
+"""Table of usage events."""
 
 from __future__ import annotations
 
@@ -26,11 +18,8 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from src.core.database import Base
 
-
-# A closed set of allowed event types, mirrored in the
-# application layer. The DB-side CHECK is a defence in
-# depth — the application must already be using the
-# ``EventType`` enum.
+# The same values as ``EventType`` and ``UnitType``; the CHECK constraints below
+# use them.
 _ALLOWED_EVENT_TYPES: tuple[str, ...] = (
     "embedding",
     "completion",
@@ -47,7 +36,7 @@ _ALLOWED_UNIT_TYPES: tuple[str, ...] = (
 
 
 class UsageEventModel(Base):
-    """ORM mapping for the ``usage_events`` table."""
+    """One paid action of a tenant."""
 
     __tablename__ = "usage_events"
 
@@ -64,33 +53,23 @@ class UsageEventModel(Base):
     provider: Mapped[str | None] = mapped_column(String(64), nullable=True)
     model: Mapped[str | None] = mapped_column(String(128), nullable=True)
     resource_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    # V4 Phase 11 — token accounting. The PRD rule
-    # is "do not reconstruct this later from logs";
-    # we store the input / output / total token
-    # counts directly on the row.
     input_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     output_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     total_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    # V4 Phase 12 — pricing version snapshot. The
-    # pricing table can change over time; we record
-    # the version that was active when the cost was
-    # computed so historical invoices are stable.
+    # The price list that gave ``cost_usd``.
     pricing_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
 
     __table_args__ = (
-        # List "what did tenant X use in period Y".
-        # Drives the /tenants/me/usage endpoint.
+        # Usage of a tenant in a period.
         Index(
             "ix_usage_events_tenant_created",
             "tenant_id",
             "created_at",
         ),
-        # "What did tenant X spend on embeddings in
-        #  period Y?" — composite index for event-type-scoped
-        # queries.
+        # The same for one event type.
         Index(
             "ix_usage_events_tenant_type_created",
             "tenant_id",

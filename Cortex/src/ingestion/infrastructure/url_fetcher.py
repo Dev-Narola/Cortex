@@ -1,15 +1,13 @@
-"""
-Fetch a remote document for URL ingestion, safely (FR-ING-01).
+"""Fetches the document behind a URL that a user gave us.
 
-SSRF defence:
-* only http/https on the default ports, no userinfo in the URL;
-* every address the host resolves to must be globally routable, which
-  rejects loopback, RFC 1918, link-local (169.254.169.254 metadata),
-  CGNAT, multicast, reserved and IPv6 ULA/link-local;
-* the connection goes to the vetted IP (Host header + TLS SNI keep the
-  name), so a DNS rebind between check and connect can't redirect it;
-* redirects are followed by hand, each hop re-vetted, at most 3;
-* body capped at MAX_DOCUMENT_SIZE_BYTES, 10 s total budget.
+The URL must not become a way into our own network (SSRF):
+* only http/https on the default ports, no credentials in the URL;
+* every address the host resolves to must be public, which refuses loopback,
+  private and link-local addresses (169.254.169.254 is the cloud metadata);
+* the connection goes to the checked IP (the Host header and TLS SNI keep the
+  name), so a DNS change after the check cannot redirect it;
+* redirects are followed by hand, at most 3, and each one is checked again;
+* the body is limited to MAX_DOCUMENT_SIZE_BYTES and the whole fetch to 10 s.
 """
 
 from __future__ import annotations
@@ -115,7 +113,7 @@ async def _pinned_target(url: str, resolver: Resolver) -> tuple[str, str]:
 
 
 class _TextExtractor(HTMLParser):
-    _SKIP = {"script", "style", "noscript", "template", "svg", "head"}
+    _SKIP = {"script", "style", "noscript", "template", "svg"}
 
     def __init__(self) -> None:
         super().__init__()
@@ -160,6 +158,20 @@ async def fetch_url(
     resolver: Resolver = _system_resolver,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> FetchedDocument:
+    """Every failure is an ``UnsafeURLError`` (400): the address is the caller's."""
+    try:
+        # httpx's own timeout is per read, so a dripping server never hits it.
+        async with asyncio.timeout(_TIMEOUT_SECONDS):
+            return await _fetch(url, resolver, transport)
+    except TimeoutError as exc:
+        raise UnsafeURLError(f"The site took longer than {_TIMEOUT_SECONDS:.0f} s.") from exc
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError) as exc:
+        raise UnsafeURLError(f"Could not fetch the URL: {exc or type(exc).__name__}") from exc
+
+
+async def _fetch(
+    url: str, resolver: Resolver, transport: httpx.AsyncBaseTransport | None
+) -> FetchedDocument:
     limit = settings.MAX_DOCUMENT_SIZE_BYTES
     async with httpx.AsyncClient(
         transport=transport, timeout=_TIMEOUT_SECONDS, follow_redirects=False
@@ -194,14 +206,28 @@ async def fetch_url(
                         raise UnsafeURLError(f"Document exceeds {limit} bytes.")
             finally:
                 await response.aclose()
-            return _finish(bytes(body), served, mime, current)
+            return _finish(bytes(body), served, mime, current, response.charset_encoding)
     raise UnsafeURLError("Too many redirects.")
 
 
-def _finish(body: bytes, served: str, mime: str, final_url: str) -> FetchedDocument:
+def _decode(body: bytes, charset: str | None) -> str:
+    """By the header's charset, else the page's own <meta>, else UTF-8."""
+    meta = re.search(rb"<meta[^>]+charset=[\"']?([\w-]+)", body[:2048], re.IGNORECASE)
+    charset = charset or (meta.group(1).decode("ascii", "ignore") if meta else "utf-8")
+    try:
+        return body.decode(charset, errors="replace")
+    except LookupError:  # a charset Python does not know
+        return body.decode("utf-8", errors="replace")
+
+
+def _finish(
+    body: bytes, served: str, mime: str, final_url: str, charset: str | None = None
+) -> FetchedDocument:
     title = ""
+    if served in ("text/plain", "text/markdown") and charset:
+        body = _decode(body, charset).encode("utf-8")
     if served in ("text/html", "application/xhtml+xml"):
-        title, text = html_to_text(body.decode("utf-8", errors="replace"))
+        title, text = html_to_text(_decode(body, charset))
         body = text.encode("utf-8")
         if not body.strip():
             raise UnsafeURLError("The page has no extractable text.")

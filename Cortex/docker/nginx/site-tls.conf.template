@@ -1,6 +1,6 @@
-# TLS site. Selected by NGINX_SITE=tls with CORTEX_PUBLIC_HOST set in
-# docker/.env, after certbot has issued the certificate (DEPLOYMENT_PLAN D6).
-# The nginx image renders ${CORTEX_PUBLIC_HOST} via envsubst at start-up.
+# TLS site. Selected by NGINX_SITE=tls, with CORTEX_PUBLIC_HOST set, in
+# docker/.env after scripts/tls.sh has issued the certificate. The nginx image
+# fills in ${CORTEX_PUBLIC_HOST} when the container starts.
 server {
     listen      80 default_server;
     listen      [::]:80 default_server;
@@ -10,11 +10,11 @@ server {
         root /var/www/certbot;
     }
 
-    # Container healthcheck and smoke tests probe plain HTTP.
+    # For the container's own health check, which speaks plain HTTP.
     location = /health {
         access_log off;
-        add_header Content-Type application/json;
-        return 200 '{"status":"ok"}';
+        proxy_set_header Host $host;
+        proxy_pass http://cortex_api;
     }
 
     # 308 keeps the method and body (a 301 turns POST into GET).

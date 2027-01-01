@@ -1,22 +1,17 @@
-"""
-GraphQL schema definition for Knowledge Graph operations.
-"""
+"""Read-only GraphQL view of the knowledge graph. Writes go through REST."""
 
 from __future__ import annotations
 
 import strawberry
+from strawberry.extensions import MaxAliasesLimiter, QueryDepthLimiter
 from strawberry.fastapi import GraphQLRouter
 
 from src.core.config import settings
-
 from src.knowledge_graph.interface.graphql.resolvers import (
     GraphEntityGraphQL,
     GraphPathGraphQL,
     RelationshipGraphQL,
     _get_kg_context,
-    mutate_create_entity,
-    mutate_create_relationship,
-    mutate_delete_entity,
     resolve_entities,
     resolve_entity,
     resolve_neighbors,
@@ -36,24 +31,18 @@ class Query:
     related_entities: list[GraphEntityGraphQL] = strawberry.field(resolver=resolve_related_entities)
 
 
-@strawberry.type
-class Mutation:
-    create_entity: GraphEntityGraphQL = strawberry.mutation(resolver=mutate_create_entity)
-    delete_entity: bool = strawberry.mutation(resolver=mutate_delete_entity)
-    create_relationship: RelationshipGraphQL = strawberry.mutation(resolver=mutate_create_relationship)
-
-
-schema = strawberry.Schema(query=Query, mutation=Mutation)
-# ``context_getter`` wires the FastAPI request-scoped
-# database session (from :func:`src.core.database.get_db`)
-# into the GraphQL context. Tests override ``get_db``
-# via ``app.dependency_overrides``; the resolvers see
-# the override because the request goes through the
-# FastAPI dependency system.
+schema = strawberry.Schema(
+    query=Query,
+    # One request must not multiply itself into hundreds of queries.
+    extensions=[
+        lambda: QueryDepthLimiter(max_depth=5),
+        lambda: MaxAliasesLimiter(max_alias_count=10),
+    ],
+)
 graphql_router = GraphQLRouter(
     schema,
     context_getter=_get_kg_context,
     graphql_ide=None if settings.ENVIRONMENT.lower() == "production" else "graphiql",
 )
 
-__all__ = ["schema", "graphql_router", "Query", "Mutation"]
+__all__ = ["schema", "graphql_router", "Query"]

@@ -1,36 +1,22 @@
-"""
-OpenAI implementation of the ``LLMProvider`` port.
-
-The provider wraps ``AsyncOpenAI`` so it integrates cleanly with
-the rest of the V3 async pipeline. The default model, temperature,
-and timeout all come from ``src.core.config.settings`` so
-swapping providers/models is a config change rather than a code
-change.
-"""
+"""The chat model of OpenAI, or of any API that is compatible with it."""
 
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
+from typing import Any
 
 from openai import AsyncOpenAI
 
 from src.conversation.domain.entities import Message
-from src.conversation.domain.ports import LLMProvider
+from src.conversation.domain.ports import LLMProvider, PromptMessage
 from src.core.config import settings
 
 logger = logging.getLogger(__name__)
 
 
 class OpenAIProvider(LLMProvider):
-    """
-    OpenAI ``AsyncOpenAI`` adapter for Cortex.
-
-    ``complete`` runs a single, non-streaming chat completion.
-    ``stream`` yields token strings as they arrive. Both methods
-    normalise the message list to OpenAI's dict shape and apply
-    the configured model + temperature + timeout.
-    """
+    """Values that are not given come from the settings."""
 
     def __init__(
         self,
@@ -48,28 +34,23 @@ class OpenAIProvider(LLMProvider):
             timeout=timeout if timeout is not None else settings.LLM_TIMEOUT,
         )
         self.provider = "openai"
-        # Extra request params (subclasses set provider-specific ones).
-        self._request_extras: dict = {}
+        # Extra request parameters, for subclasses.
+        self._request_extras: dict[str, Any] = {}
         self.model = model or settings.LLM_MODEL
         self.temperature = (
             temperature if temperature is not None else settings.LLM_TEMPERATURE
         )
         self.max_tokens = max_tokens if max_tokens is not None else settings.LLM_MAX_TOKENS
-        # Provider-reported usage of the last call ({prompt,completion}_tokens)
-        # or None when the provider sent none. Never estimated.
+        # Tokens that the provider reported for the last call, or None. Never estimated.
         self.last_usage: dict | None = None
-
-    # ------------------------------------------------------------------
-    # LLMProvider
-    # ------------------------------------------------------------------
 
     async def complete(
         self,
-        messages: list[Message],
+        messages: Sequence[Message | PromptMessage],
         model: str | None = None,
         temperature: float | None = None,
     ) -> str:
-        """Run a non-streaming chat completion."""
+        self.last_usage = None  # a failed call must not report the previous one's usage
         response = await self._client.chat.completions.create(
             model=model or self.model,
             messages=self._format(messages),
@@ -83,11 +64,11 @@ class OpenAIProvider(LLMProvider):
 
     async def stream(
         self,
-        messages: list[Message],
+        messages: Sequence[Message | PromptMessage],
         model: str | None = None,
         temperature: float | None = None,
     ) -> AsyncGenerator[str, None]:
-        """Stream token deltas from a chat completion."""
+        self.last_usage = None
         stream = await self._client.chat.completions.create(
             model=model or self.model,
             messages=self._format(messages),
@@ -97,7 +78,6 @@ class OpenAIProvider(LLMProvider):
             stream_options={"include_usage": True},
             **self._request_extras,
         )
-        self.last_usage = None
         async for chunk in stream:
             if getattr(chunk, "usage", None):
                 self.last_usage = _usage_dict(chunk.usage)
@@ -108,19 +88,9 @@ class OpenAIProvider(LLMProvider):
             if token:
                 yield token
 
-    # ------------------------------------------------------------------
-    # Internals
-    # ------------------------------------------------------------------
-
     @staticmethod
-    def _format(messages: list[Message]) -> list[dict]:
-        """
-        Convert our ``Message`` dataclasses into the dict shape
-        OpenAI's API expects. The dataclass ``role`` is either a
-        ``MessageRole`` enum or the raw string value; we
-        normalise to the string the API accepts.
-        """
-        out: list[dict] = []
+    def _format(messages: Sequence[Message | PromptMessage]) -> list[Any]:
+        out: list[Any] = []
         for m in messages:
             role = m.role.value if hasattr(m.role, "value") else str(m.role)
             out.append({"role": role, "content": m.content})

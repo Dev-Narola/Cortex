@@ -1,12 +1,13 @@
 import uuid
-import pytest
 from unittest.mock import Mock, patch
-from datetime import datetime, UTC
 
-from src.ingestion.workers.tasks import ingest_document_task
+import pytest
+
 from src.ingestion.domain.entities import Document, DocumentStatus, SourceType
-from src.ingestion.workers.dependencies import ChunkRepository, ProcessingAttemptRepository, DocumentRepository
-from src.ingestion.workers.errors import PermanentWorkerError
+from src.ingestion.workers.dependencies import (
+    DocumentRepository,
+)
+from src.ingestion.workers.tasks import ingest_document_task
 
 
 def _make_document(tenant_id: uuid.UUID, user_id: uuid.UUID, **overrides) -> Document:
@@ -38,7 +39,7 @@ async def test_worker_success_path(db_session, make_tenant):
          patch("src.ingestion.workers.tasks.invalidate_cache") as mock_invalidate_cache:
         
         mock_storage = Mock()
-        mock_storage.download.return_value = b"Hello world! This is a test document with a few words."
+        mock_storage.download.return_value = b"# Refunds\n\nWithin 30 days of the purchase."
         mock_get_storage.return_value = mock_storage
         
         result = await ingest_document_task(ctx, document_id=str(doc.id), tenant_id=str(tenant.id))
@@ -53,9 +54,12 @@ async def test_worker_success_path(db_session, make_tenant):
         updated_doc = doc_repo.get_by_id(doc.id, tenant_id=tenant.id)
         assert updated_doc.status == DocumentStatus.EMBEDDING
         
-        from src.ingestion.infrastructure.models import DocumentChunkModel, DocumentProcessingAttemptModel
+        from src.ingestion.infrastructure.models import (
+            DocumentChunkModel,
+        )
         chunks = db_session.query(DocumentChunkModel).filter_by(document_id=doc.id).all()
         assert len(chunks) == result["chunk_count"]
+        assert chunks[0].chunk_metadata["heading_path"] == ["Refunds"]
 
 
 @pytest.mark.asyncio
@@ -133,7 +137,10 @@ async def test_worker_permanent_failure(db_session, make_tenant):
         updated_doc = doc_repo.get_by_id(doc.id, tenant_id=tenant.id)
         assert updated_doc.status == DocumentStatus.FAILED
         
-        from src.ingestion.infrastructure.models import DocumentModel, DocumentProcessingAttemptModel
+        from src.ingestion.infrastructure.models import (
+            DocumentModel,
+            DocumentProcessingAttemptModel,
+        )
         row = db_session.get(DocumentModel, doc.id)
         assert "Simulated parsing failure" in row.last_error
         

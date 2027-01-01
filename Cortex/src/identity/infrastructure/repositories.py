@@ -1,14 +1,7 @@
-"""
-Repositories for the identity bounded context.
+"""Maps the identity entities to rows. The caller commits.
 
-A repository is the only place in the system that knows how domain
-entities map to ORM rows. Every query that touches tenant data is
-explicitly tenant-scoped — there is no "list all users" call that
-omits the tenant filter. That's how the multi-tenant isolation
-guarantee is enforced at the data-access layer.
-
-All repositories accept an open `Session` and are not responsible
-for transaction boundaries; the application service is.
+Users and API keys are read within one tenant. Only the two sign-in lookups,
+``list_active_by_email`` and ``find_by_lookup``, go across tenants.
 """
 
 from __future__ import annotations
@@ -17,7 +10,7 @@ import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -29,21 +22,9 @@ from src.identity.infrastructure.models import (
 )
 from src.shared.exceptions import ConflictException
 
-# ---------------------------------------------------------------------------
-# Mapping helpers
-# ---------------------------------------------------------------------------
-
 
 def _as_utc(value: datetime) -> datetime:
-    """Ensure a datetime is timezone-aware UTC.
-
-    SQLite's `DateTime` columns silently drop the tzinfo on
-    round-trip, so a value written as `2026-07-21 10:00:00+00:00`
-    comes back as `2026-07-21 10:00:00` (naive). The domain layer
-    requires aware datetimes, so we re-attach UTC here. Production
-    against PostgreSQL is unaffected because the DB preserves
-    tzinfo natively.
-    """
+    """SQLite, used in tests, drops the time zone; the domain requires one."""
     if value.tzinfo is None:
         return value.replace(tzinfo=UTC)
     return value
@@ -63,9 +44,6 @@ def _tenant_to_model(tenant: Tenant) -> TenantModel:
 
 
 def _model_to_tenant(model: TenantModel) -> Tenant:
-    # Use the persistence-aware factory: the DB has already enforced
-    # uniqueness, and the in-process registry is only a hint to future
-    # `Tenant.create(...)` calls in this process.
     return Tenant.from_persistence(
         id=model.id,
         name=model.name,
@@ -140,14 +118,7 @@ def _model_to_api_key(model: ApiKeyModel) -> ApiKey:
     )
 
 
-# ---------------------------------------------------------------------------
-# TenantRepository
-# ---------------------------------------------------------------------------
-
-
 class TenantRepository:
-    """Persistence-layer operations for the `tenants` table."""
-
     def __init__(self, session: Session) -> None:
         self._session = session
 
@@ -163,7 +134,6 @@ class TenantRepository:
                 code=409,
                 data={"field": "slug", "value": tenant.slug},
             ) from exc
-        Tenant.seed_slug(tenant.slug)
         return _model_to_tenant(model)
 
     def update(self, tenant: Tenant) -> Tenant:
@@ -174,7 +144,6 @@ class TenantRepository:
                 code=409,
                 data={"field": "id"},
             )
-        old_slug = model.slug
         model.name = tenant.name
         model.slug = tenant.slug
         model.plan = tenant.plan.value
@@ -190,20 +159,7 @@ class TenantRepository:
                 code=409,
                 data={"field": "slug", "value": tenant.slug},
             ) from exc
-        if old_slug != tenant.slug:
-            Tenant.release_slug(old_slug)
-            Tenant.seed_slug(tenant.slug)
         return _model_to_tenant(model)
-
-    def delete(self, tenant_id: uuid.UUID) -> bool:
-        model = self._session.get(TenantModel, tenant_id)
-        if model is None:
-            return False
-        slug = model.slug
-        self._session.delete(model)
-        self._session.flush()
-        Tenant.release_slug(slug)
-        return True
 
     def find_by_id(self, tenant_id: uuid.UUID) -> Tenant | None:
         model = self._session.get(TenantModel, tenant_id)
@@ -222,24 +178,8 @@ class TenantRepository:
             return self._session.execute(stmt).scalar_one_or_none() is not None
         raise ValueError("TenantRepository.exists requires tenant_id or slug")
 
-    def list(self, *, limit: int = 50, offset: int = 0) -> Sequence[Tenant]:
-        stmt = (
-            select(TenantModel).order_by(TenantModel.created_at.desc()).limit(limit).offset(offset)
-        )
-        return [_model_to_tenant(m) for m in self._session.execute(stmt).scalars().all()]
-
-
-# ---------------------------------------------------------------------------
-# UserRepository
-# ---------------------------------------------------------------------------
-
-
 class UserRepository:
-    """Persistence-layer operations for the `users` table.
-
-    Every read is tenant-scoped. Cross-tenant user lookups are an
-    anti-pattern and have no method here.
-    """
+    """Every read takes a tenant, except ``list_active_by_email``."""
 
     def __init__(self, session: Session) -> None:
         self._session = session
@@ -267,7 +207,6 @@ class UserRepository:
                 data={"field": "id"},
             )
         if model.tenant_id != user.tenant_id:
-            # Cross-tenant update attempt — refuse.
             raise ConflictException(
                 message="User does not belong to the given tenant.",
                 code=409,
@@ -291,13 +230,12 @@ class UserRepository:
             ) from exc
         return _model_to_user(model)
 
-    def delete(self, user_id: uuid.UUID, *, tenant_id: uuid.UUID) -> bool:
-        model = self._session.get(UserModel, user_id)
-        if model is None or model.tenant_id != tenant_id:
-            return False
-        self._session.delete(model)
-        self._session.flush()
-        return True
+    def save_last_login(self, user: User) -> None:
+        """Write only that column: the password check takes long enough for a new
+        password or role to be saved meanwhile, and ``update`` would undo it."""
+        self._session.execute(
+            update(UserModel).where(UserModel.id == user.id).values(last_login=user.last_login)
+        )
 
     def find_by_id(self, user_id: uuid.UUID, *, tenant_id: uuid.UUID) -> User | None:
         model = self._session.get(UserModel, user_id)
@@ -314,6 +252,18 @@ class UserRepository:
         model = self._session.execute(stmt).scalar_one_or_none()
         return _model_to_user(model) if model else None
 
+    def list_active_by_email(self, email: str, *, limit: int) -> list[User]:
+        """Across tenants, last used first: only for signing in without a workspace."""
+        stmt = (
+            select(UserModel)
+            .join(TenantModel, TenantModel.id == UserModel.tenant_id)
+            .where(UserModel.email == email.strip().lower())
+            .where(UserModel.is_active.is_(True), TenantModel.is_active.is_(True))
+            .order_by(func.coalesce(UserModel.last_login, UserModel.created_at).desc())
+            .limit(limit)
+        )
+        return [_model_to_user(m) for m in self._session.execute(stmt).scalars().all()]
+
     def list_for_tenant(self, tenant_id: uuid.UUID) -> list[User]:
         stmt = (
             select(UserModel)
@@ -322,26 +272,20 @@ class UserRepository:
         )
         return [_model_to_user(m) for m in self._session.execute(stmt).scalars().all()]
 
-    def count_active_owners(self, tenant_id: uuid.UUID) -> int:
-        stmt = select(UserModel.id).where(
-            UserModel.tenant_id == tenant_id,
-            UserModel.role == Role.OWNER.value,
-            UserModel.is_active.is_(True),
+    def lock_active_owners(self, tenant_id: uuid.UUID) -> int:
+        """Count the owners and lock their rows until the commit: two owners who
+        remove each other at the same moment must not both succeed."""
+        stmt = (
+            select(UserModel.id)
+            .where(
+                UserModel.tenant_id == tenant_id,
+                UserModel.role == Role.OWNER.value,
+                UserModel.is_active.is_(True),
+            )
+            .order_by(UserModel.id)
+            .with_for_update()
         )
         return len(self._session.execute(stmt).scalars().all())
-
-    def find_by_email_global(self, email: str) -> User | None:
-        """
-        Look up a user by email without a tenant filter.
-
-        This is intentionally separate from `find_by_email` and is
-        only used by the authentication flow, which accepts the
-        email and the tenant slug together. The authentication
-        service is the only caller.
-        """
-        stmt = select(UserModel).where(UserModel.email == email.strip().lower())
-        model = self._session.execute(stmt).scalar_one_or_none()
-        return _model_to_user(model) if model else None
 
     def exists(
         self,
@@ -356,35 +300,9 @@ class UserRepository:
         )
         return self._session.execute(stmt).scalar_one_or_none() is not None
 
-    def list_by_tenant(
-        self,
-        tenant_id: uuid.UUID,
-        *,
-        limit: int = 50,
-        offset: int = 0,
-    ) -> Sequence[User]:
-        stmt = (
-            select(UserModel)
-            .where(UserModel.tenant_id == tenant_id)
-            .order_by(UserModel.created_at.desc())
-            .limit(limit)
-            .offset(offset)
-        )
-        return [_model_to_user(m) for m in self._session.execute(stmt).scalars().all()]
-
-
-# ---------------------------------------------------------------------------
-# ApiKeyRepository
-# ---------------------------------------------------------------------------
-
 
 class ApiKeyRepository:
-    """Persistence-layer operations for the `api_keys` table.
-
-    Every operation is tenant-scoped. There is no method that lists
-    API keys across tenants — a global view of credentials would be
-    a serious security regression.
-    """
+    """Keys are listed within one tenant only: nobody may see all credentials."""
 
     def __init__(self, session: Session) -> None:
         self._session = session
@@ -395,42 +313,19 @@ class ApiKeyRepository:
         self._session.flush()
         return _model_to_api_key(model)
 
-    def find(self, api_key_id: uuid.UUID, *, tenant_id: uuid.UUID) -> ApiKey | None:
-        model = self._session.get(ApiKeyModel, api_key_id)
-        if model is None or model.tenant_id != tenant_id:
-            return None
-        return _model_to_api_key(model)
-
     def find_by_lookup(self, key_lookup: str) -> ApiKey | None:
-        """Indexed lookup by SHA-256 of the raw key (across tenants: the key
-        itself identifies its tenant)."""
+        """Find a key by the SHA-256 of its raw value. There is no tenant filter:
+        the key itself says which tenant it belongs to."""
         model = self._session.execute(
             select(ApiKeyModel).where(ApiKeyModel.key_lookup == key_lookup)
         ).scalar_one_or_none()
         return _model_to_api_key(model) if model is not None else None
 
     def touch(self, api_key_id: uuid.UUID, when: datetime) -> None:
-        """Persist ``last_used_at`` (the entity copy is not ORM-tracked)."""
+        """Write ``last_used_at`` without loading the row."""
         self._session.execute(
             update(ApiKeyModel).where(ApiKeyModel.id == api_key_id).values(last_used_at=when)
         )
-
-    def find_by_hash(self, key_hash: str, *, tenant_id: uuid.UUID) -> ApiKey | None:
-        """
-        Look up a key by its bcrypt hash within a tenant.
-
-        This is what the API-key auth dependency calls after hashing
-        the raw value the client sent. Note: the comparison is exact
-        against the stored hash — there is exactly one row that can
-        match, so no extra `LIMIT 1` is needed.
-        """
-        stmt = (
-            select(ApiKeyModel)
-            .where(ApiKeyModel.tenant_id == tenant_id)
-            .where(ApiKeyModel.key_hash == key_hash)
-        )
-        model = self._session.execute(stmt).scalar_one_or_none()
-        return _model_to_api_key(model) if model else None
 
     def list(
         self,
@@ -447,8 +342,7 @@ class ApiKeyRepository:
         return [_model_to_api_key(m) for m in self._session.execute(stmt).scalars().all()]
 
     def revoke(self, api_key_id: uuid.UUID, *, tenant_id: uuid.UUID) -> ApiKey | None:
-        """Revoke a key. Idempotent — revoking an already-revoked key
-        is a no-op that returns the same key."""
+        """A key that is already revoked keeps its first revocation time."""
         model = self._session.get(ApiKeyModel, api_key_id)
         if model is None or model.tenant_id != tenant_id:
             return None

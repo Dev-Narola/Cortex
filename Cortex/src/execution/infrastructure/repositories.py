@@ -1,22 +1,14 @@
-"""
-Repository for the ``agent_runs`` table.
-
-Mirrors the pattern in
-:mod:`src.agents.infrastructure.repositories`. Every read is
-tenant-scoped. The "running-run" check the agent delete
-service uses is a single indexed count — no scan, no race.
-"""
+"""Database access for agent runs. The caller commits."""
 
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from src.execution.domain.entities import AgentRun, AgentRunStatus, AgentStep
+from src.execution.domain.entities import AgentRun, AgentRunStatus
 from src.execution.infrastructure.models import AgentRunModel
 
 
@@ -71,13 +63,9 @@ class ExecutionRepository:
         return _model_to_entity(model)
 
     def update_run(self, run: AgentRun) -> AgentRun:
-        """Persist the latest state of a run.
+        """Store the latest state of a run.
 
-        The repository trusts the entity's
-        ``tenant_id`` and scopes the UPDATE by it; a
-        cross-tenant update attempt becomes a no-op
-        (rowcount=0) and the caller treats that as
-        ``AgentRunNotFound``.
+        Raises ``LookupError`` when the tenant has no such run.
         """
         model = (
             self._db.query(AgentRunModel)
@@ -89,9 +77,6 @@ class ExecutionRepository:
         )
         if model is None:
             raise LookupError(f"agent run {run.id} not found for update")
-        # Copy every mutable field. ``steps`` is a list of
-        # ``AgentStep`` dicts — the entity already converted
-        # them.
         model.input = run.input
         model.output = run.output
         model.status = run.status.value
@@ -115,48 +100,23 @@ class ExecutionRepository:
         )
         return _model_to_entity(model) if model else None
 
-    def list_runs(
-        self,
-        *,
-        tenant_id: uuid.UUID,
-        agent_id: uuid.UUID | None = None,
-        limit: int = 50,
-        offset: int = 0,
-    ) -> Sequence[AgentRun]:
-        if limit <= 0:
-            return ()
-        stmt = (
-            select(AgentRunModel)
-            .where(AgentRunModel.tenant_id == tenant_id)
-            .order_by(AgentRunModel.started_at.desc())
-            .limit(limit)
-            .offset(max(offset, 0))
-        )
-        if agent_id is not None:
-            stmt = stmt.where(AgentRunModel.agent_id == agent_id)
-        models = self._db.execute(stmt).scalars().all()
-        return [_model_to_entity(m) for m in models]
-
-    # ----- guards ----------------------------------------------------------
-
     def has_running_run(self, *, agent_id: uuid.UUID) -> bool:
-        """True if any non-terminal run exists for the agent.
+        """True if a run of this agent is still going.
 
-        Used by the agent delete service to enforce
-        "cannot delete running agent." Cheap because the
-        (agent_id, status) composite index turns the query
-        into a single index range scan.
+        A run lasts at most a minute; one that is still "running" after ten is
+        left over from a restart and must not block deletion forever.
         """
-        active = (AgentRunStatus.STARTED.value, AgentRunStatus.RUNNING.value)
-        stmt = (
-            select(AgentRunModel)
+        return self._db.scalar(
+            select(AgentRunModel.id)
             .where(
                 AgentRunModel.agent_id == agent_id,
-                AgentRunModel.status.in_(active),
+                AgentRunModel.status.in_(
+                    (AgentRunStatus.STARTED.value, AgentRunStatus.RUNNING.value)
+                ),
+                AgentRunModel.started_at > datetime.now(UTC) - timedelta(minutes=10),
             )
             .limit(1)
-        )
-        return self._db.execute(stmt).scalar_one_or_none() is not None
+        ) is not None
 
 
 __all__ = ["ExecutionRepository"]

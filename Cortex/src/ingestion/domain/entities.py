@@ -1,20 +1,7 @@
-"""
-Domain entities for the ingestion bounded context.
+"""Documents, their chunks and their life cycle.
 
-This module contains the pure-Python domain model for the
-`Document` aggregate. Per the project's hexagonal layout, no entity
-in this file should import from FastAPI, SQLAlchemy, boto3, or any
-other infrastructure concern — the rules enforced here must hold in
-unit tests exactly as they hold in production.
-
-The V1 scope is intentionally narrow: a `Document` represents a
-tenant-scoped record of an uploaded file and a pointer to where its
-raw bytes live in object storage. The lifecycle transitions
-`parsing → chunking → embedding → indexed` are encoded in the
-entity, but V1 only moves documents through `pending` (and
-optionally `failed` on storage failure). The other transitions exist
-so V2/V3 can plug in the worker pipeline without having to come back
-and edit the domain.
+Plain Python: this module must not import FastAPI, SQLAlchemy, boto3 or any
+other infrastructure.
 """
 
 from __future__ import annotations
@@ -26,45 +13,23 @@ from enum import Enum
 from typing import ClassVar
 
 from src.ingestion.domain.exceptions import (
-    DocumentStateException,
     InvalidDocumentFieldException,
 )
 from src.shared.exceptions import ValidationException
 
-# ---------------------------------------------------------------------------
-# Enums
-# ---------------------------------------------------------------------------
 
-
-class SourceType(str, Enum):  # noqa: UP042 - intentional str-Enum for JSON
-    """
-    How a document entered the system.
-
-    V1 supports only `UPLOAD`. `URL` and `API` are reserved for later
-    versions but live in the domain now so the persistence schema
-    and the API surface don't have to be revisited when those
-    ingestion paths ship.
-    """
+class SourceType(str, Enum):
+    """How a document entered the system."""
 
     UPLOAD = "upload"
     URL = "url"
     API = "api"
 
 
-class DocumentStatus(str, Enum):  # noqa: UP042 - intentional str-Enum for JSON
-    """
-    Lifecycle status of a document.
+class DocumentStatus(str, Enum):
+    """pending → parsing → chunking → embedding → indexed.
 
-    The full pipeline is:
-
-        pending → parsing → chunking → embedding → indexed
-
-    with `failed` as a terminal-ish failure state that can be retried.
-
-    V1 only moves documents through `pending` (and `failed` if the
-    initial storage step fails). The other transitions are encoded
-    here so the state machine is testable today, even though the
-    workers that drive those transitions are not yet wired up.
+    A document can fail at every step, and a failed one can be retried.
     """
 
     PENDING = "pending"
@@ -75,40 +40,7 @@ class DocumentStatus(str, Enum):  # noqa: UP042 - intentional str-Enum for JSON
     FAILED = "failed"
 
 
-# ---------------------------------------------------------------------------
-# State machine
-# ---------------------------------------------------------------------------
-
-
-# Allowed transitions: `from -> {to, ...}`. Anything not in this map
-# is illegal and raises `DocumentStateException`. The special-case
-# `failed -> pending` is supported so the user-facing "Retry" button
-# has a path to put the document back in the queue without a version
-# bump (a retry is idempotent; a re-process increments `version`).
-_ALLOWED_TRANSITIONS: dict[DocumentStatus, frozenset[DocumentStatus]] = {
-    DocumentStatus.PENDING: frozenset({DocumentStatus.PARSING, DocumentStatus.FAILED}),
-    DocumentStatus.PARSING: frozenset({DocumentStatus.CHUNKING, DocumentStatus.FAILED}),
-    DocumentStatus.CHUNKING: frozenset({DocumentStatus.EMBEDDING, DocumentStatus.FAILED}),
-    DocumentStatus.EMBEDDING: frozenset({DocumentStatus.INDEXED, DocumentStatus.FAILED}),
-    DocumentStatus.INDEXED: frozenset({DocumentStatus.PARSING, DocumentStatus.FAILED}),
-    DocumentStatus.FAILED: frozenset({DocumentStatus.PENDING, DocumentStatus.PARSING}),
-}
-
-
-def is_valid_transition(from_status: DocumentStatus, to_status: DocumentStatus) -> bool:
-    """Return True iff `from -> to` is a permitted status transition."""
-    return to_status in _ALLOWED_TRANSITIONS.get(from_status, frozenset())
-
-
-# ---------------------------------------------------------------------------
-# MIME type allowlist
-# ---------------------------------------------------------------------------
-
-
-# Conservative V1 set: the four formats the UI promises to accept in
-# the upload modal. The parser module (V2) will gate on this same
-# set, so adding a new format here is a deliberate cross-layer
-# decision, not something a single team can quietly enable.
+# Each of these has a parser in ``infrastructure/parser_registry.py``.
 _ALLOWED_MIME_TYPES: frozenset[str] = frozenset(
     {
         "application/pdf",
@@ -118,19 +50,8 @@ _ALLOWED_MIME_TYPES: frozenset[str] = frozenset(
     }
 )
 
-# Storage URIs in V1 are S3 URIs of the form
-#   s3://<bucket>/<tenant-id>/<document-id>
-# The bucket is configured by the platform, not by callers, so the
-# domain only validates the URI's *shape*, not that the bucket
-# actually exists. That check is the storage layer's job.
-#
-# Bucket rule (mirroring the AWS S3 bucket-naming rules, which
-# the V1 platform depends on anyway): lowercase, 3-63 chars,
-# starting with a letter or digit, no underscores.
-#
-# Key rule: anything that doesn't include a control character.
-# We restrict to the URL-safe subset so the URI can be safely
-# embedded in HTTP headers, log lines, etc.
+# s3://<bucket>/<key>. Only the shape is checked, not that the bucket exists. The
+# key has only URL-safe characters, so a URI is safe in headers and log lines.
 _S3_URI_PATTERN = (
     r"^s3://[a-z0-9][a-z0-9.\-]{1,62}"  # bucket: 2-63 lowercase chars
     r"/[A-Za-z0-9][A-Za-z0-9._/\-]{0,1020}$"  # key: 1+ URL-safe chars
@@ -140,36 +61,13 @@ import re  # noqa: E402  - placed after the constants that use it for clarity
 _S3_URI_RE = re.compile(_S3_URI_PATTERN)
 
 
-# ---------------------------------------------------------------------------
-# Document
-# ---------------------------------------------------------------------------
-
-
 @dataclass(eq=False)
 class Document:
-    """
-    Document — a tenant-scoped record of an ingested file.
+    """A tenant's file: its description and its status.
 
-    The database never stores the file bytes; the raw file lives in
-    S3 and `storage_uri` is the pointer. The Document entity here
-    only knows about the metadata and the lifecycle.
-
-    Business rules enforced by this entity:
-
-    * `title` is non-empty (whitespace-only is rejected).
-    * `mime_type` is present and in the V1 allowlist.
-    * `tenant_id` is a UUID.
-    * `created_by` is a UUID.
-    * `version` is `>= 1`.
-    * `status` is a valid `DocumentStatus`.
-    * `source_type` is a valid `SourceType`.
-    * `storage_uri`, if present, looks like an S3 URI.
-    * Status transitions go through the documented state machine
-      (see `_ALLOWED_TRANSITIONS`).
-    * An uploaded document cannot be marked `indexed` directly by
-      the V1 upload flow — `mark_indexed()` only works after the
-      document has been through `embedding`.
-    * `created_at` is timezone-aware.
+    The bytes are in object storage and ``storage_uri`` points to them. All fields
+    are checked when the object is made. The worker, retry and reprocess change the
+    status through the repository.
     """
 
     tenant_id: uuid.UUID
@@ -179,19 +77,15 @@ class Document:
     created_by: uuid.UUID
     id: uuid.UUID = field(default_factory=uuid.uuid4)
     storage_uri: str | None = None
-    status: DocumentStatus | str = DocumentStatus.PENDING
+    status: DocumentStatus = DocumentStatus.PENDING
     version: int = 1
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     retry_count: int = 0
     last_error: str | None = None
 
-    # ----- length / numeric bounds -----
-
     _TITLE_MAX_LENGTH: ClassVar[int] = 512
     _MIME_TYPE_MAX_LENGTH: ClassVar[int] = 255
     _STORAGE_URI_MAX_LENGTH: ClassVar[int] = 1024
-
-    # ---------- factory helpers ----------
 
     @classmethod
     def create(
@@ -206,16 +100,7 @@ class Document:
         status: DocumentStatus | str = DocumentStatus.PENDING,
         version: int = 1,
     ) -> Document:
-        """
-        Construct a new document.
-
-        Prefer this over calling the dataclass initializer directly —
-        it makes the intent ("I am creating a new document") explicit
-        at call sites and centralizes the construction-time defaults.
-        `storage_uri` is optional at creation time because the upload
-        service may set it just after persisting the row, once the
-        S3 `put_object` has succeeded.
-        """
+        """``storage_uri`` may stay empty until the file is uploaded."""
         return cls(
             tenant_id=tenant_id,
             source_type=source_type,  # type: ignore[arg-type]
@@ -244,20 +129,7 @@ class Document:
         retry_count: int = 0,
         last_error: str | None = None,
     ) -> Document:
-        """
-        Reconstruct a Document from a persistence-layer row.
-
-        Like `Tenant.from_persistence`, this bypasses the
-        transition-rule checks (the DB is the source of truth for
-        what state the row is in) but still runs all the per-field
-        validation. Callers are expected to map from a SQLAlchemy
-        row; the constructor itself does no I/O.
-        """
-        # Bypass `__init__`/`__post_init__` so we don't reject a row
-        # whose current `status` happens to be one we couldn't have
-        # arrived at from a fresh create call (e.g. an `indexed`
-        # row loaded back from the database). All per-field checks
-        # still run.
+        """Rebuild a document from a stored row, with the same checks as a new one."""
         instance = object.__new__(cls)
         object.__setattr__(instance, "id", id)
         object.__setattr__(instance, "tenant_id", tenant_id)
@@ -279,10 +151,7 @@ class Document:
         object.__setattr__(instance, "last_error", last_error)
         return instance
 
-    # ---------- validation ----------
-
     def __post_init__(self) -> None:
-        """Enforce the business rules documented on the class."""
         object.__setattr__(self, "tenant_id", self._validate_tenant_id(self.tenant_id))
         object.__setattr__(self, "source_type", self._validate_source_type(self.source_type))
         object.__setattr__(self, "title", self._validate_title(self.title))
@@ -348,11 +217,8 @@ class Document:
     @staticmethod
     def _validate_mime_type(mime_type: str) -> str:
         if not isinstance(mime_type, str) or not mime_type.strip():
-            # Empty / whitespace mime_type is treated as
-            # "unsupported" rather than a generic validation
-            # error so the upload service can map every
-            # mime-related failure to the same exception
-            # type and the UI can show a single error.
+            # The same exception as for an unsupported type, so that callers handle
+            # one kind of error.
             raise InvalidDocumentFieldException(
                 message="Document mime_type is required.",
                 field="mime_type",
@@ -490,113 +356,13 @@ class Document:
             )
         return value
 
-    # ---------- transition helpers ----------
-
-    def _transition(self, to_status: DocumentStatus) -> None:
-        """
-        Apply a status transition, enforcing the state machine.
-
-        The transition rule is *strict per call*: even a
-        self-transition (e.g. `failed -> failed`) is rejected
-        unless the state machine explicitly allows it. That keeps
-        `mark_failed` honest — you cannot "fail" a document that
-        is already failed; the only ways to leave the `failed`
-        state are `requeue` (-> `pending`) or the V2 retry path
-        (-> `parsing`).
-        """
-        current = self._validate_status(self.status)
-        target = self._validate_status(to_status)
-        if not is_valid_transition(current, target):
-            raise DocumentStateException(
-                message=(f"Illegal document status transition: {current.value} -> {target.value}."),
-                from_status=current.value,
-                to_status=target.value,
-            )
-        object.__setattr__(self, "status", target)
-
-    # ---------- mutators ----------
-
     def set_storage_uri(self, storage_uri: str) -> None:
-        """
-        Set the storage URI. Used by the application service after
-        a successful S3 `put_object` to point the document at its
-        raw bytes. Does not touch `version` — pointing at a new
-        location is a normal post-upload fixup, not a re-process.
-        """
+        """Point the document at its stored file. The version does not change."""
         object.__setattr__(
             self,
             "storage_uri",
             self._validate_storage_uri(storage_uri, allow_empty=False),
         )
-
-    def rename(self, new_title: str) -> None:
-        """Change the document's display title. Validates the new value."""
-        object.__setattr__(self, "title", self._validate_title(new_title))
-
-    def mark_parsing(self) -> None:
-        """Move `pending` → `parsing`. Worker-side transition."""
-        self._transition(DocumentStatus.PARSING)
-
-    def mark_chunking(self) -> None:
-        """Move `parsing` → `chunking`. Worker-side transition."""
-        self._transition(DocumentStatus.CHUNKING)
-
-    def mark_embedding(self) -> None:
-        """Move `chunking` → `embedding`. Worker-side transition."""
-        self._transition(DocumentStatus.EMBEDDING)
-
-    def mark_indexed(self) -> None:
-        """
-        Move `embedding` → `indexed`. Worker-side transition.
-
-        This is the rule the V1 upload flow relies on: a freshly
-        uploaded document is `pending` and cannot reach `indexed`
-        without going through parsing → chunking → embedding first.
-        Calling this from the upload path (which has the document
-        in `pending`) raises `DocumentStateException`.
-        """
-        self._transition(DocumentStatus.INDEXED)
-
-    def mark_failed(self) -> None:
-        """
-        Move the document to `failed` from any non-terminal state.
-
-        `failed` itself is not a "from" state for `mark_failed` —
-        we don't need a transition rule to fail the same document
-        twice; the entity just refuses the call to keep the
-        invariant (a failed document stays failed until requeued).
-        """
-        self._transition(DocumentStatus.FAILED)
-
-    def requeue(self) -> None:
-        """
-        Move `failed` → `pending` to retry ingestion.
-
-        The V1 upload flow does not call this directly. The UI's
-        "Retry" button drives it, and the resulting `pending`
-        document gets picked up by the V2 worker.
-
-        Idempotent: requeuing a document already in `pending` is
-        a no-op. (Unlike the other transitions, this one is
-        explicitly lenient because the UI's "Retry" button
-        sometimes gets clicked twice.)
-        """
-        if self.status is DocumentStatus.PENDING:
-            return
-        self._transition(DocumentStatus.PENDING)
-
-    def bump_version(self) -> None:
-        """
-        Increment the version, used on re-process.
-
-        The version field is the contract that lets the
-        chunking/embedding layers cleanly supersede the previous
-        version's `document_chunks` rows on reprocess without a
-        distributed transaction.
-        """
-        object.__setattr__(self, "version", self.version + 1)
-
-    # ---------- identity ----------
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Document):
@@ -614,28 +380,9 @@ class Document:
         )
 
 
-# ---------------------------------------------------------------------------
-# Chunk
-# ---------------------------------------------------------------------------
-
-
 @dataclass(eq=False)
 class Chunk:
-    """
-    Chunk — a persistent representation of a chunk of extracted text from a Document.
-
-    This represents the V2 state of ingestion. Vector embeddings and indexing
-    belong to V3, so this model only includes the fields necessary for V2.
-
-    Business rules enforced by this entity:
-
-    * `content` is not empty (and not just whitespace).
-    * `chunk_index` is >= 0.
-    * `document_id` is a valid UUID (not null).
-    * `tenant_id` is a valid UUID (not null).
-    * The chunk must belong to exactly one document.
-    * The chunk must belong to the same tenant as the document.
-    """
+    """A piece of a document's text, and the unit that search returns."""
 
     document_id: uuid.UUID
     tenant_id: uuid.UUID
@@ -646,54 +393,7 @@ class Chunk:
     metadata: dict = field(default_factory=dict)
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
-    @classmethod
-    def create(
-        cls,
-        *,
-        document_id: uuid.UUID,
-        tenant_id: uuid.UUID,
-        content: str,
-        chunk_index: int,
-        token_count: int,
-        metadata: dict | None = None,
-    ) -> Chunk:
-        """Construct a new chunk."""
-        return cls(
-            document_id=document_id,
-            tenant_id=tenant_id,
-            content=content,
-            chunk_index=chunk_index,
-            token_count=token_count,
-            metadata=metadata if metadata is not None else {},
-        )
-
-    @classmethod
-    def from_persistence(
-        cls,
-        *,
-        id: uuid.UUID,
-        document_id: uuid.UUID,
-        tenant_id: uuid.UUID,
-        content: str,
-        chunk_index: int,
-        token_count: int,
-        metadata: dict,
-        created_at: datetime,
-    ) -> Chunk:
-        """Reconstruct a Chunk from a persistence-layer row."""
-        instance = object.__new__(cls)
-        object.__setattr__(instance, "id", id)
-        object.__setattr__(instance, "document_id", cls._validate_uuid(document_id, field="document_id"))
-        object.__setattr__(instance, "tenant_id", cls._validate_uuid(tenant_id, field="tenant_id"))
-        object.__setattr__(instance, "content", cls._validate_content(content))
-        object.__setattr__(instance, "chunk_index", cls._validate_non_negative_int(chunk_index, field="chunk_index"))
-        object.__setattr__(instance, "token_count", cls._validate_non_negative_int(token_count, field="token_count"))
-        object.__setattr__(instance, "metadata", cls._validate_metadata(metadata))
-        object.__setattr__(instance, "created_at", cls._validate_timestamp(created_at))
-        return instance
-
     def __post_init__(self) -> None:
-        """Enforce the business rules documented on the class."""
         object.__setattr__(self, "document_id", self._validate_uuid(self.document_id, field="document_id"))
         object.__setattr__(self, "tenant_id", self._validate_uuid(self.tenant_id, field="tenant_id"))
         object.__setattr__(self, "content", self._validate_content(self.content))
@@ -780,19 +480,9 @@ class Chunk:
         return hash(self.id)
 
 
-# ---------------------------------------------------------------------------
-# ParsedDocument
-# ---------------------------------------------------------------------------
-
-
 @dataclass
 class ParsedDocument:
-    """
-    ParsedDocument — represents the extracted text and metadata from a raw file.
-
-    This is an intermediate representation passed from the parser to the chunker,
-    isolating the application layer from file-format-specific parsing details.
-    """
+    """The text and metadata that a parser hands to the chunker."""
     document_id: uuid.UUID
     text: str
     metadata: dict = field(default_factory=dict)
@@ -804,5 +494,4 @@ __all__ = [
     "DocumentStatus",
     "ParsedDocument",
     "SourceType",
-    "is_valid_transition",
 ]

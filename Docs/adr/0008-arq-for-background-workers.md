@@ -1,47 +1,36 @@
-# 8. Arq for Background Workers
+# ADR 0008: arq and Redis for background jobs
 
-Date: 2026-07-22
-
-## Status
-
-Accepted
+- Status: accepted
+- Date: 2026-07-22, corrected 2026-12-30. Includes the former ADR 0009 (Redis as the queue)
 
 ## Context
 
-The V2 ingestion pipeline requires asynchronous document processing. After a client uploads a document via `POST /documents`, the server must:
+Reading a file, cutting it and making vectors can take minutes. A web request must not wait for that. So the API writes a job into a queue, and another process, the worker, does it.
 
-1. Accept the file and store its metadata immediately.
-2. Return `202 Accepted` to the client without waiting for parsing or chunking to complete.
-3. Execute the actual parsing, chunking, and indexing pipeline in the background.
-
-This requires a background task queue. The two primary candidates evaluated were **Celery** and **Arq**.
-
-### Celery
-
-- Industry-standard, battle-tested, and widely documented.
-- Uses a synchronous execution model; async support requires the `gevent` or `eventlet` pool, which adds complexity and compatibility concerns.
-- Requires `billiard` for multi-processing, which conflicts with certain async patterns.
-- Task serialisation defaults to pickle, which is a security concern.
-- Heavy dependency footprint.
-
-### Arq
-
-- Designed specifically for async Python. Tasks are plain `async def` coroutines.
-- Built on `asyncio` and `aioredis` — directly compatible with FastAPI's event loop.
-- Workers share the same async connection pool as the application with no bridging layers.
-- Minimal API surface: task functions are regular coroutines registered via `WorkerSettings`.
-- Native support for retries, deferred execution, timeout per job, and health checks.
+Two choices: which library, and where the queue lives.
 
 ## Decision
 
-We use **Arq** as the background task queue and worker framework.
+**arq** as the library. Jobs are normal `async` Python functions, like the rest of the code. Most of a job is waiting for the model API, and `async` code can wait for several things in one process.
 
-Task functions live in `src/ingestion/workers/tasks.py` and are registered in `src/ingestion/workers/worker.py` via `WorkerSettings.functions`. The API routes enqueue tasks via an `ArqRedis` pool injected at request time.
+**Redis** as the queue. Cortex needs Redis anyway, for caches, rate limits and live messages.
+
+The worker is `Cortex/src/worker.py` and starts with `python -m arq src.worker.WorkerSettings`. The jobs are in `Cortex/src/ingestion/workers/tasks.py` and `Cortex/src/knowledge_graph/infrastructure/workers.py`.
+
+| Setting | Value |
+|---|---|
+| Jobs at the same time (`ARQ_MAX_JOBS`) | 2 |
+| Longest job (`ARQ_JOB_TIMEOUT_SECONDS`) | 300 seconds; 900 for building a graph |
+| Tries (`ARQ_MAX_TRIES`) | 4 |
+
+## Why not the alternatives
+
+- **Celery** is the best-known choice. It is built for normal, not `async`, functions, and it is much larger.
+- **FastAPI background tasks** run inside the API process. A restart loses them, and they take processor time from users.
+- **A table in PostgreSQL** would lose nothing and would need no Redis. It would be a good choice too. It needs more code of our own.
 
 ## Consequences
 
-- Workers run in the same async ecosystem as the application — no event-loop bridging, no thread pool hacks.
-- Task functions can `await` any async dependency (database, storage, cache) natively.
-- Celery is not used anywhere in this project. Mixing both would create two competing worker systems — this is explicitly forbidden.
-- If Celery compatibility is required in future (e.g., to integrate with a Celery-based platform), this ADR must be revisited and the worker layer fully migrated in a single change.
-- Arq requires Redis as its broker and result backend (see ADR-0009).
+- Redis can lose the last second before a crash (`appendonly everysec`), and with it a job. So the **status in PostgreSQL**, and not the queue, says what is done. A document that got stuck is found after 2 hours and marked `failed`.
+- A job can run twice. Every job must be safe to repeat; see [ADR 0010](0010-document-processing-idempotency.md).
+- Jobs share one event loop. A slow, non-`async` step in one job blocks the others, so file reading runs in a thread.

@@ -15,11 +15,10 @@ tests assert that:
 
 from __future__ import annotations
 
-import uuid
-
 import pytest
 
 from src.agents.domain.entities import Agent, AgentStatus
+from src.agents.domain.exceptions import AgentNotFound
 from src.agents.infrastructure.repositories import AgentRepository
 from src.shared.exceptions import ConflictException
 
@@ -99,6 +98,30 @@ def test_update_persists_changes(db_session, tenant_id):
     assert fetched.description == "d"
 
 
+def test_rename_to_a_taken_name_raises_409(db_session, tenant_id):
+    repo = AgentRepository(db_session)
+    first, second = (
+        Agent.create(tenant_id=tenant_id, name=name, system_prompt="p", model="m")
+        for name in ("one", "two")
+    )
+    repo.create(first)
+    repo.create(second)
+    db_session.commit()
+    with pytest.raises(ConflictException):
+        repo.update(second.with_changes(name="one"))
+
+
+def test_the_name_of_an_archived_agent_is_free_again(db_session, tenant_id):
+    repo = AgentRepository(db_session)
+    old = Agent.create(tenant_id=tenant_id, name="A1", system_prompt="p", model="m")
+    repo.create(old)
+    repo.delete(tenant_id=tenant_id, agent_id=old.id)
+    repo.create(Agent.create(tenant_id=tenant_id, name="A1", system_prompt="p", model="m"))
+    db_session.commit()
+    with pytest.raises(AgentNotFound):
+        repo.update(old.with_changes(description="too late"))
+
+
 def test_soft_delete_hides_by_default(db_session, tenant_id):
     repo = AgentRepository(db_session)
     a = Agent.create(
@@ -109,48 +132,6 @@ def test_soft_delete_hides_by_default(db_session, tenant_id):
     assert repo.delete(tenant_id=tenant_id, agent_id=a.id) is True
     db_session.commit()
     assert repo.get(tenant_id=tenant_id, agent_id=a.id) is None
-    assert (
-        repo.get(
-            tenant_id=tenant_id, agent_id=a.id, include_archived=True
-        )
-        is not None
-    )
-
-
-def test_activate_deactivate_round_trip(db_session, tenant_id):
-    repo = AgentRepository(db_session)
-    a = Agent.create(
-        tenant_id=tenant_id, name="A1", system_prompt="p", model="m"
-    )
-    repo.create(a)
-    db_session.commit()
-    assert repo.deactivate(tenant_id=tenant_id, agent_id=a.id) is True
-    db_session.commit()
-    assert (
-        repo.get(tenant_id=tenant_id, agent_id=a.id).status
-        is AgentStatus.INACTIVE
-    )
-    assert repo.activate(tenant_id=tenant_id, agent_id=a.id) is True
-    db_session.commit()
-    assert (
-        repo.get(tenant_id=tenant_id, agent_id=a.id).status
-        is AgentStatus.ACTIVE
-    )
-
-
-def test_cannot_activate_archived(db_session, tenant_id):
-    repo = AgentRepository(db_session)
-    a = Agent.create(
-        tenant_id=tenant_id, name="A1", system_prompt="p", model="m"
-    )
-    repo.create(a)
-    db_session.commit()
-    repo.delete(tenant_id=tenant_id, agent_id=a.id)  # archives
-    db_session.commit()
-    # Attempting to reactivate an archived agent is a
-    # no-op (the WHERE clause excludes ARCHIVED).
-    assert repo.activate(tenant_id=tenant_id, agent_id=a.id) is False
-    assert repo.deactivate(tenant_id=tenant_id, agent_id=a.id) is False
 
 
 def test_count_reflects_filters(db_session, tenant_id, second_tenant_id):

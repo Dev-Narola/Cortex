@@ -1,66 +1,39 @@
-# ADR-0019: LLM provider abstraction
+# ADR 0019: The model provider can be changed with a setting
 
-**Status:** Accepted (V3)
-**Date:** 2026-07-24
+- Status: accepted
+- Date: 2026-07-24, corrected 2026-12-30. Includes the former ADR 0030 (NVIDIA as provider)
 
 ## Context
 
-Cortex calls a hosted LLM to (a) answer user questions and
-(b) summarise long conversation histories. The LLM is
-external: swapping provider (OpenAI → Anthropic → a local
-model) must be a one-line change, not a refactor.
+Cortex calls a language model for chat, for agents, for the graph and for ranking. Providers change prices, retire models and have bad days. The code that builds an answer should not know which company is behind it.
 
 ## Decision
 
-The application layer depends on the ``LLMProvider`` port
-defined in ``src/conversation/domain/ports.py``. The port
-exposes two methods:
+The code depends on small interfaces, and a setting chooses what is behind them:
 
-* ``async complete(messages, model, temperature) -> str``
-* ``async stream(messages, model, temperature) -> AsyncIterator[str]``
+| Setting | Values |
+|---|---|
+| `LLM_PROVIDER` | `openai` or `nvidia` |
+| `EMBEDDING_PROVIDER` | `openai` or `nvidia` |
+| `RERANKER_PROVIDER` | `llm` or `identity` (no ranking) |
 
-A concrete adapter (``OpenAIProvider``) lives in
-``src/conversation/infrastructure/llm/openai.py`` and is
-selected by ``settings.LLM_PROVIDER``.
+NVIDIA offers its models with the same web API as OpenAI. So both use the same Python package, `openai`, with another address (`NVIDIA_BASE_URL`). This needs no second package and almost no extra code.
 
-### Why a port, not a direct dependency
+There are two interfaces for chat models, because the needs are different:
 
-If the application code imported ``openai.AsyncOpenAI``
-directly, swapping providers would require touching every
-service that talks to the LLM. The port-adapter split
-(hexagonal architecture) lets us:
+- `Cortex/src/conversation/domain/ports.py`: `complete` and `stream`, for chat and ranking.
+- `Cortex/src/core/llm.py`: `generate`, which can call tools, for agents and the graph.
 
-* Swap providers without touching the application code.
-* Write deterministic unit tests with a fake
-  ``LLMProvider`` (see ``test_rag_service.py``).
-* Vendor the LLM client in *one* place — easier to audit
-  (security review, cost tracking, retry logic).
+The package `openai` is imported in only three files: `Cortex/src/core/llm.py`, `Cortex/src/conversation/infrastructure/llm/openai.py` and `Cortex/src/embedding/infrastructure/providers/openai.py`.
 
-### Streaming is first-class
+## Why not a framework
 
-``stream()`` is an ``AsyncGenerator`` of strings, *not* a
-single-response call. The WebSocket layer consumes the
-generator token-by-token and emits a ``token`` envelope per
-chunk. A future Anthropic adapter implements ``stream()``
-the same way; the WebSocket code is provider-agnostic.
-
-### Why not just async functions
-
-A module-level ``async def chat(...)`` would technically
-work, but it would couple the application code to the
-provider SDK. The Protocol-based port gives us the same
-ergonomics with the swap-out guarantee.
+Libraries such as LangChain or LiteLLM support many providers. Cortex needs two kinds of calls. A framework would be more code to follow when something goes wrong, and it changes often.
 
 ## Consequences
 
-- The application code never imports ``openai`` (or any
-  provider SDK). Search the codebase — the only place
-  ``openai`` shows up is inside
-  ``src/conversation/infrastructure/llm/openai.py``.
-- Adding a new provider (Anthropic, Cohere, a local vLLM
-  server) is a new file in
-  ``src/conversation/infrastructure/llm/`` and a branch in
-  ``LLMProvider`` selection.
-- The port is intentionally minimal (no ``embeddings``,
-  no ``image_generation``) — V3 only uses text-in / text-out.
-  Other ports can be added as V6/V7/V8 need them.
+- Tests use a fake model, so they are fast and cost nothing.
+- A provider with the same web API needs only a new address and key. One with another API, such as Anthropic, needs a new class for each interface.
+- Changing the chat model is easy. Changing the **embedding** model is not: all stored vectors must be made again.
+- In production the app does not start when the key of a chosen provider is missing.
+- Models are not equal. A prompt that works with one can work worse with another, so run the evaluation after a change.

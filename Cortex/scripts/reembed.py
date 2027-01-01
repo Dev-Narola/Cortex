@@ -7,8 +7,7 @@ embedding run was lost:
 
     docker exec cortex-worker python scripts/reembed.py [--dry-run]
 
-Idempotent: embed_chunks_task only embeds chunks whose vector is NULL, and
-each job id is unique per document so a re-run doesn't double-queue.
+Safe to run again: embed_chunks_task only embeds chunks whose vector is NULL.
 """
 
 from __future__ import annotations
@@ -26,11 +25,16 @@ from sqlalchemy import text  # noqa: E402
 
 from src.core.config import settings  # noqa: E402
 from src.core.database import SessionLocal  # noqa: E402
+from src.ingestion.domain.entities import DocumentStatus  # noqa: E402
+from src.ingestion.infrastructure.attempt_repository import (  # noqa: E402
+    ProcessingAttemptRepository,
+)
+from src.ingestion.infrastructure.repositories import DocumentRepository  # noqa: E402
 
 _PENDING = text(
     "SELECT DISTINCT d.id, d.tenant_id FROM documents d "
     "JOIN document_chunks c ON c.document_id = d.id "
-    "WHERE c.embedding IS NULL AND d.status = 'embedding'"
+    "WHERE c.embedding IS NULL AND d.status IN ('embedding', 'failed')"
 )
 
 
@@ -43,13 +47,18 @@ async def main(dry_run: bool) -> int:
     pool = await create_pool(RedisSettings.from_dsn(settings.REDIS_URL))
     try:
         for doc_id, tenant_id in rows:
-            job = await pool.enqueue_job(
-                "embed_chunks_task",
-                document_id=str(doc_id),
-                tenant_id=str(tenant_id),
-                _job_id=f"reembed:{doc_id}",
+            # A fresh attempt, or the worker's cron would call the document stuck.
+            with SessionLocal() as db:
+                DocumentRepository(db).update_status(
+                    doc_id, tenant_id=tenant_id, status=DocumentStatus.EMBEDDING
+                )
+                ProcessingAttemptRepository(db).start(doc_id, tenant_id=tenant_id, attempt_number=1)
+                db.commit()
+            # No fixed job id: arq would refuse a second run for an hour.
+            await pool.enqueue_job(
+                "embed_chunks_task", document_id=str(doc_id), tenant_id=str(tenant_id)
             )
-            print(f"  {doc_id}: {'queued' if job else 'already queued'}")
+            print(f"  {doc_id}: queued")
     finally:
         await pool.close()
     return 0

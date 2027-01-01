@@ -15,21 +15,13 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from src.main import app
 from src.core.database import Base, get_db
+from src.main import app
 
 
 @pytest.fixture
 def client():
     """Yield a TestClient backed by an in-memory SQLite DB."""
-    # Import models so they register on `Base.metadata`.
-    from src.identity.domain.entities import Tenant
-    from src.identity.infrastructure import models  # noqa: F401
-
-    # Reset the in-process slug registry so a previous test's
-    # tenants don't leak into this one.
-    Tenant.reset_slug_registry()
-
     # `StaticPool` + `check_same_thread=False` makes :memory:
     # SQLite share a single connection across threads and requests,
     # which is what TestClient + sync SQLAlchemy need.
@@ -56,7 +48,6 @@ def client():
         app.dependency_overrides.clear()
         Base.metadata.drop_all(engine)
         engine.dispose()
-        Tenant.reset_slug_registry()
 
 
 # ---------------------------------------------------------------------------
@@ -163,6 +154,67 @@ def test_login_does_not_leak_tenant_existence(client):
         json={"tenant_slug": "no-such", "email": "a@x.com", "password": "x"},
     )
     assert resp.status_code == 401
+
+
+def _login_without_workspace(client, password):
+    return client.post("/api/v1/auth/login", json={"email": "U@x.com", "password": password})
+
+
+def test_the_workspace_is_only_asked_for_when_several_match(client):
+    """The sign-up form never tells people their generated workspace slug."""
+    for slug, password in (("one", "SamePassword1!"), ("two", "SamePassword1!"), ("three", "Other1234!")):
+        body = {"tenant_name": slug.title(), "tenant_slug": slug, "email": "u@x.com"}
+        client.post("/api/v1/auth/register", json={**body, "password": password})
+
+    assert _login_without_workspace(client, "nope").status_code == 401
+    only = _login_without_workspace(client, "Other1234!")
+    assert only.status_code == 200 and only.json()["tenant"]["slug"] == "three"
+
+    several = _login_without_workspace(client, "SamePassword1!")
+    assert several.status_code == 409
+    assert several.json()["data"]["workspaces"] == [
+        {"slug": "two", "name": "Two"},
+        {"slug": "one", "name": "One"},
+    ]
+
+
+def _register(client, slug, *, email="u@x.com", password="SamePassword1!"):
+    body = {"tenant_name": slug, "tenant_slug": slug, "email": email, "password": password}
+    return client.post("/api/v1/auth/register", json=body)
+
+
+def test_a_failed_sign_in_without_workspace_is_audited(client):
+    token = _register(client, "one").json()["access_token"]
+    assert _login_without_workspace(client, "wrong-password").status_code == 401
+    log = client.get("/api/v1/audit-log", headers={"Authorization": f"Bearer {token}"}).json()
+    assert [e["action"] for e in log["items"]].count("login_failure") == 1
+
+
+def test_strangers_cannot_use_up_an_email_address(client):
+    """Nobody checks who owns an address, and sign-in tries only five accounts."""
+    for n in range(5):
+        assert _register(client, f"squat-{n}").status_code == 201
+    assert _register(client, "sixth", password="TheRealOwner1!").status_code == 201
+    signed_in = _login_without_workspace(client, "TheRealOwner1!")
+    assert signed_in.status_code == 200 and signed_in.json()["tenant"]["slug"] == "sixth"
+
+
+def test_a_change_during_the_password_check_is_not_undone(client, monkeypatch):
+    from src.identity.application import services
+
+    owner = _register(client, "race").json()
+    auth = {"Authorization": f"Bearer {owner['access_token']}"}
+    real = services.verify_password
+
+    def slow(password, hashed):
+        ok = real(password, hashed)
+        client.patch("/api/v1/users/me", json={"full_name": "New Name"}, headers=auth)
+        return ok
+
+    monkeypatch.setattr(services, "verify_password", slow)
+    assert _login_without_workspace(client, "SamePassword1!").status_code == 200
+    me = client.get("/api/v1/users/me", headers=auth).json()
+    assert me["full_name"] == "New Name" and me["last_login"]
 
 
 # ---------------------------------------------------------------------------

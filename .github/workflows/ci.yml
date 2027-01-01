@@ -54,19 +54,17 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: Cortex/pyproject.toml
+          cache-dependency-path: |
+            Cortex/pyproject.toml
+            Cortex/constraints.txt
       - name: Install
         run: pip install -c constraints.txt -e ".[dev]"
-      - name: Lint (syntax errors, undefined names)
-        run: ruff check src tests --select E9,F63,F7,F82
-      - name: Architecture (no new violations beyond the recorded baseline)
-        run: python scripts/architecture_check.py --baseline ../Docs/governance/architecture-baseline.txt
-      - name: Type-check ratchet (116 known errors; must not grow)
-        run: |
-          set +e
-          out=$(mypy src 2>&1); echo "$out" | tail -1
-          n=$(echo "$out" | sed -n 's/^Found \([0-9]*\) errors.*/\1/p'); n=${n:-0}
-          test "$n" -le 116 || { echo "mypy errors grew to $n (baseline 116)"; exit 1; }
+      - name: Lint
+        run: ruff check .
+      - name: Architecture (layers and import circles)
+        run: python scripts/architecture_check.py
+      - name: Type check
+        run: mypy src
       - name: Installed versions
         run: pip freeze | grep -iE "^(pytest|fastapi|starlette|sqlalchemy|pydantic|httpx|redis|strawberry)" | tee versions.txt
       - name: Tests + coverage gate
@@ -87,6 +85,10 @@ jobs:
           alembic upgrade head
       - name: Live Postgres + pgvector tests
         run: pytest -q -m live_infra tests/live --no-cov
+      # The production full-text search over Docs/, no model key needed. All four
+      # strategies run in evals.yml.
+      - name: Search evaluation, keyword only
+        run: python scripts/run_evals.py retrieval --strategies keyword
       - name: Coverage report
         if: always()
         uses: actions/upload-artifact@v4
@@ -94,3 +96,58 @@ jobs:
           name: coverage
           path: Cortex/coverage.xml
           if-no-files-found: ignore
+
+  # ----------------------------------------------------------------
+  # Server files: the image, compose, nginx and the deploy script, started
+  # the way production starts them.
+  # ----------------------------------------------------------------
+  stack:
+    name: Production stack
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COMPOSE_FILE: Cortex/docker/docker-compose.prod.yml
+      CORTEX_IMAGE_TAG: ci
+      CORTEX_PUBLIC_HOST: localhost
+      NGINX_SITE: tls
+      POSTGRES_PASSWORD: ci
+    steps:
+      - uses: actions/checkout@v4
+      - name: deploy.sh works, rolls back and skips when it should
+        run: bash Cortex/scripts/test_deploy.sh
+      - name: Throwaway settings and certificate
+        run: |
+          printf '%s\n' \
+            SECRET_KEY=ci-only-secret-key-not-used-anywhere-else-0123456789 \
+            DATABASE_URL=postgresql+psycopg://cortex:ci@postgres:5432/cortex \
+            REDIS_URL=redis://redis:6379/0 \
+            S3_BUCKET=ci LLM_PROVIDER=nvidia EMBEDDING_PROVIDER=nvidia NVIDIA_API_KEY=ci > Cortex/.env
+          cert=/opt/cortex/letsencrypt/live/localhost
+          sudo install -d -o "$USER" "$cert"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
+            -keyout "$cert/privkey.pem" -out "$cert/fullchain.pem"
+      - name: Compose files are valid
+        run: |
+          docker compose config -q
+          docker compose -f Cortex/docker/docker-compose.yml config -q
+      - name: Build the image
+        run: docker compose build api
+      - name: nginx accepts the HTTP site (the TLS one is started below)
+        run: NGINX_SITE=http docker compose run --rm --no-deps -T nginx nginx -t
+      - name: Every service becomes healthy
+        run: docker compose up -d --wait --wait-timeout 300
+      - name: The API answers through nginx; /metrics does not
+        run: |
+          curl -fsSk https://localhost/health/ready
+          test "$(curl -sk -o /dev/null -w '%{http_code}' https://localhost/metrics)" = 403
+      - name: A forged client address does not reset the login limit
+        run: |
+          for i in $(seq 25); do  # another e-mail each time: one account has its own limit
+            curl -sk -o /dev/null -w '%{http_code} ' -H "X-Forwarded-For: 10.9.8.$i" \
+              --json "{\"email\":\"nobody$i@example.com\",\"password\":\"wrong-password\"}" \
+              https://localhost/api/v1/auth/login
+          done | tee codes.txt
+          grep -q 429 codes.txt
+      - name: Container logs
+        if: failure()
+        run: docker compose ps -a; docker compose logs --tail 40

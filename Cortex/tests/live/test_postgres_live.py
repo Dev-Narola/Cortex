@@ -11,10 +11,16 @@ from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import inspect, text
 from sqlalchemy.exc import DBAPIError
 
-from src.core.database import AsyncSessionLocal, SessionLocal
+import src.models  # noqa: F401 - fills Base.metadata
+from src.conversation.domain.entities import Conversation, Message
+from src.conversation.infrastructure.repositories import (
+    ConversationMessageRepository,
+    ConversationRepository,
+)
+from src.core.database import AsyncSessionLocal, Base, SessionLocal
 from src.identity.infrastructure.models import TenantModel, UserModel
 from src.identity.infrastructure.security import hash_password
 from src.ingestion.infrastructure.models import EMBEDDING_DIM, DocumentChunkModel, DocumentModel
@@ -94,11 +100,44 @@ def test_schema_is_at_head(db):
         "where attrelid = 'document_chunks'::regclass and attname = 'embedding'"
     )).scalar_one()
     assert emb == f"halfvec({EMBEDDING_DIM})"
-    cols = {r[0] for r in db.execute(text(
-        "select table_name || '.' || column_name from information_schema.columns "
-        "where column_name in ('key_lookup', 'summarized_through')"
-    ))}
-    assert cols == {"api_keys.key_lookup", "conversations.summarized_through"}
+
+
+def test_migrations_made_every_column_of_the_models(db):
+    """Other tests build the schema from the models, so only this one sees a gap."""
+    inspector = inspect(db.get_bind())
+    missing, too_short = [], []
+    for table in Base.metadata.sorted_tables:
+        real = {c["name"]: c["type"] for c in inspector.get_columns(table.name)}
+        for column in table.columns:
+            if column.name not in real:
+                missing.append(str(column))
+            elif (have := getattr(real[column.name], "length", None)) and have < (
+                getattr(column.type, "length", None) or 0
+            ):
+                too_short.append(str(column))
+    assert (missing, too_short) == ([], [])
+
+
+def test_a_chat_answer_is_saved_with_its_sources(db):
+    tenant_id, user_id = _tenant(db)
+    chat = ConversationRepository(db).create(
+        Conversation.create(tenant_id=tenant_id, user_id=user_id, title="t")
+    )
+    messages, source = ConversationMessageRepository(db), uuid.uuid4()
+    messages.append(
+        Message.create(
+            conversation_id=chat.id,
+            tenant_id=tenant_id,
+            role="assistant",
+            content="A [1].",
+            retrieved_chunk_ids=[source],
+            model_name="m",
+        )
+    )
+    db.commit()
+    db.expire_all()
+    [saved] = messages.list_for_conversation(chat.id, tenant_id=tenant_id)
+    assert (saved.retrieved_chunk_ids, saved.model_name) == ([source], "m")
 
 
 def test_audit_log_is_append_only(db):
@@ -138,3 +177,46 @@ async def test_hybrid_search_is_tenant_scoped_and_ranked(db):
     ids = [r.chunk_id for r in results]
     assert ids[0] == hit  # top in both vector and keyword lists
     assert secret not in ids and all(r.tenant_id == a for r in results)
+
+
+async def test_keyword_search_answers_a_question_not_just_exact_words(db):
+    """No chunk holds every word of the question; the closest one must still come first."""
+    tenant, user = _tenant(db)
+    hit = _chunk(db, tenant, user, "Transient errors are retried with backoff", None)
+    _chunk(db, tenant, user, "Bananas are yellow", None)
+    _chunk(db, tenant, user, "Jobs are listed on the dashboard", None)
+    async with AsyncSessionLocal() as s:
+        results = await FullTextSearchRepository(s).search_by_keyword(
+            tenant, "How are transient ingestion errors retried by background jobs?"
+        )
+    assert [r.chunk_id for r in results][0] == hit
+    assert all("Bananas" not in r.content for r in results)
+
+
+async def test_vector_search_finds_a_small_tenant_behind_a_big_one(db):
+    """Every nearest neighbour belongs to another tenant; the filter must not empty the result."""
+    big, big_user = _tenant(db)
+    small, small_user = _tenant(db)
+    now = datetime.now(UTC)
+    d = DocumentModel(
+        tenant_id=big, created_by=big_user, title="big", source_type="upload", status="indexed",
+        mime_type="text/plain", created_at=now,
+    )
+    db.add(d)
+    db.flush()
+    db.add_all([
+        DocumentChunkModel(
+            document_id=d.id, tenant_id=big, content=f"big {i}", chunk_index=i, token_count=1,
+            chunk_metadata={}, created_at=now, embedding=_unit(0),
+        )
+        for i in range(300)
+    ])
+    db.commit()
+    mine = _chunk(db, small, small_user, "the small tenant's only chunk", _unit(1))
+    async with AsyncSessionLocal() as s:
+        # Make the planner use the HNSW index, as it does on a large table.
+        await s.execute(text("SET LOCAL enable_seqscan = off"))
+        await s.execute(text("SET LOCAL enable_bitmapscan = off"))
+        await s.execute(text("SET LOCAL enable_sort = off"))
+        results = await VectorSearchRepository(s).search_by_vector(small, _unit(0), limit=5)
+    assert [r.chunk_id for r in results] == [mine]

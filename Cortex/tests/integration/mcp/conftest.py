@@ -10,14 +10,11 @@ from datetime import UTC, datetime
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from src.core.database import Base
 from src.identity.infrastructure.security import hash_password
-from src.identity.infrastructure import models as _identity_models  # noqa: F401
-from src.mcp.infrastructure import models as _mcp_models  # noqa: F401
 
-
-from sqlalchemy.pool import StaticPool
 
 @pytest.fixture
 def engine():

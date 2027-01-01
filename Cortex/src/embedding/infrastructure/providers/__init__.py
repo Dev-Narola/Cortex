@@ -1,13 +1,7 @@
-"""Embedding provider adapters.
+"""Chooses the embedding model.
 
-A provider is the only thing in the system that talks to a third-party
-embedding API. The application layer depends on the abstract
-``EmbeddingProvider`` port, not on these concrete classes.
-
-``build_embedding_provider`` is the single factory used by BOTH the
-ingestion worker (passages) and the search path (queries) — the two
-must embed into the same vector space, so there is exactly one place
-that decides the provider, model, and dimension.
+The worker (passages) and search (questions) must use the same one, because vectors
+of different models cannot be compared. So both call ``build_embedding_provider``.
 """
 
 from __future__ import annotations
@@ -16,7 +10,6 @@ from src.core.config import settings
 
 
 def build_embedding_provider():
-    """Return the provider selected by ``EMBEDDING_PROVIDER`` (``openai`` | ``nvidia``)."""
     from src.embedding.infrastructure.providers.openai import OpenAIEmbeddingProvider
 
     provider = (settings.EMBEDDING_PROVIDER or "openai").lower()
@@ -29,7 +22,7 @@ def build_embedding_provider():
             api_key=settings.NVIDIA_API_KEY,
             base_url=settings.NVIDIA_BASE_URL,
             model=settings.NVIDIA_EMBEDDING_MODEL,
-            # NIM models have a fixed output size; ``dimensions`` is only validated.
+            # These models have a fixed size.
             supports_dimensions=False,
             nim=True,
         )

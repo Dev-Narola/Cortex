@@ -1,24 +1,16 @@
-"""
-Application services for the identity bounded context.
+"""Use cases of the identity context.
 
-A service orchestrates one business use case end to end: it accepts
-inputs (DTOs, primitives), coordinates the domain rules with the
-infrastructure repositories, and returns a result. Services are the
-only callers of repositories, and they own the transaction boundary
-(`session.commit()` / `session.rollback()`).
-
-The HTTP layer in `interface/rest/routes.py` calls into these
-services; nothing else in the application should.
+The services own the transaction: repositories flush, services commit.
 """
 
 from __future__ import annotations
 
 import hashlib
-import re
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import timedelta
+from functools import lru_cache
 
 from sqlalchemy.orm import Session
 
@@ -29,10 +21,10 @@ from src.identity.infrastructure.repositories import (
     UserRepository,
 )
 from src.identity.infrastructure.security import (
+    api_key_lookup,
     create_access_token,
     create_refresh_token,
     decode_access_token,
-    api_key_lookup,
     generate_api_key,
     hash_api_key,
     hash_password,
@@ -46,13 +38,6 @@ from src.shared.exceptions import (
     UnauthorizedException,
     ValidationException,
 )
-
-# Tenant slug pattern (mirrors the domain entity's).
-_SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-
-# ---------------------------------------------------------------------------
-# DTOs (plain dataclasses; Pydantic models live in the interface layer)
-# ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -73,44 +58,16 @@ class IssuedToken:
 
 @dataclass(frozen=True)
 class IssuedApiKey:
-    """Returned exactly once at creation; the raw key is never
-    recoverable after this object goes out of scope."""
+    """The raw key exists only in this object: it cannot be read back later."""
 
     api_key: ApiKey
     raw_key: str
 
 
-# ---------------------------------------------------------------------------
-# RegisterTenantService
-# ---------------------------------------------------------------------------
-
-
 class RegisterTenantService:
-    """
-    Register a new tenant and its owner user in a single transaction.
+    """Create a tenant and its owner in one transaction.
 
-    **F2 update.** The tenant fields are now optional. If
-    the caller doesn't supply ``tenant_name`` + ``tenant_slug``,
-    the service auto-creates a per-user "personal" tenant
-    with a UUID-suffixed slug so the caller is still scoped
-    to a valid tenant. The caller can later call
-    ``CreateTenantService`` (via ``POST /tenants``) to create
-    a real workspace and have the user rebound.
-
-    Flow:
-        Validate input
-            ↓
-        Derive tenant_name + tenant_slug (or use as given)
-            ↓
-        Slug available
-            ↓
-        Create tenant
-            ↓
-        Create owner user
-            ↓
-        Commit
-            ↓
-        Return tenant + owner
+    A name or slug that is missing gets a "personal" default.
     """
 
     def __init__(self, session: Session) -> None:
@@ -127,7 +84,6 @@ class RegisterTenantService:
         owner_password: str,
         owner_full_name: str | None = None,
     ) -> RegisteredTenant:
-        # 1. Validate
         if not owner_password or len(owner_password) < 8:
             raise ValidationException(
                 message="Owner password must be at least 8 characters.",
@@ -135,22 +91,13 @@ class RegisterTenantService:
                 data={"field": "password", "min_length": 8},
             )
 
-        # 2. Derive tenant identity. The F2 frontend no
-        #    longer sends tenant_name/slug on registration
-        #    (workspace creation is a separate step). If
-        #    the caller didn't supply them, generate a
-        #    per-user "personal" tenant so the user is
-        #    scoped to *something* and the post-auth flow
-        #    works without the caller having to also
-        #    POST /tenants.
         derived_name, derived_slug = self._derive_tenant_identity(
             tenant_name=tenant_name,
             tenant_slug=tenant_slug,
             owner_email=owner_email,
         )
 
-        # 3. Slug available. If explicitly provided, we reject duplicates.
-        #    If auto-generated, we auto-suffix to avoid collisions.
+        # A chosen slug must be free; a generated one gets a suffix until it is.
         candidate_slug = derived_slug
         if tenant_slug is not None:
             if self._tenants.exists(slug=candidate_slug):
@@ -163,11 +110,9 @@ class RegisterTenantService:
             while self._tenants.exists(slug=candidate_slug):
                 candidate_slug = f"{derived_slug}-{uuid.uuid4().hex[:6]}"
 
-        # 4. Create tenant
         tenant = Tenant.create(name=derived_name, slug=candidate_slug)
         tenant = self._tenants.create(tenant)
 
-        # 5. Create owner user
         owner = User.create(
             tenant_id=tenant.id,
             email=owner_email,
@@ -177,10 +122,8 @@ class RegisterTenantService:
         )
         owner = self._users.create(owner)
 
-        # 6. Commit
         self._session.commit()
 
-        # 7. Return
         return RegisteredTenant(tenant=tenant, owner=owner)
 
     @staticmethod
@@ -190,151 +133,21 @@ class RegisterTenantService:
         tenant_slug: str | None,
         owner_email: str,
     ) -> tuple[str, str]:
-        """Pick the (name, slug) pair for the new tenant.
-
-        If both ``tenant_name`` + ``tenant_slug`` were provided
-        (legacy V4 single-step registration), use them as-is.
-        Otherwise, generate a per-user "personal" tenant:
-
-        - name = ``"{email}'s workspace"`` (or just the email if no ``@``)
-        - slug = ``"personal-" + 8-char UUID hex``
-
-        The UUID suffix guarantees uniqueness across concurrent
-        registrations of users with the same email prefix.
-        """
-        if tenant_name and tenant_slug:
-            return tenant_name, tenant_slug.lower()
-        local = owner_email.split("@", 1)[0] if "@" in owner_email else owner_email
-        return f"{local}'s workspace", f"personal-{uuid.uuid4().hex[:8]}"
+        """Return the given name and slug, with a "personal" default for what is missing."""
+        local = owner_email.split("@", 1)[0]
+        return (
+            tenant_name or f"{local}'s workspace",
+            tenant_slug.lower() if tenant_slug else f"personal-{uuid.uuid4().hex[:8]}",
+        )
 
 
-# ---------------------------------------------------------------------------
-# CreateTenantService — POST /tenants (F2 workspace creation)
-# ---------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class ReboundUser:
-    """Output of ``CreateTenantService``: the new tenant + the
-    user record rebound to it (and the role upgraded to
-    ``OWNER`` so the user is the new workspace's owner)."""
-
-    tenant: Tenant
-    user: User
-
-
-class CreateTenantService:
-    """Create a new tenant workspace for the current user.
-
-    **F2 Part 2 (Task 15).** Distinct from
-    ``RegisterTenantService`` (which creates a user + tenant
-    in one step). This service is the F2 "workspace
-    onboarding" step: a user who registered without a
-    workspace (``tenant_name`` omitted at registration) calls
-    this to spin up a real one and have themselves rebound
-    to it as the owner.
-
-    Flow:
-        Validate input (slug format, name length)
-            ↓
-        Slug available
-            ↓
-        Create tenant
-            ↓
-        Rebind the user to the new tenant (tenant_id + role=OWNER)
-            ↓
-        Commit
-        ↓
-        Return new tenant + rebound user
-    """
-
-    def __init__(self, session: Session) -> None:
-        self._session = session
-        self._tenants = TenantRepository(session)
-        self._users = UserRepository(session)
-
-    def execute(
-        self,
-        *,
-        user_id: uuid.UUID,
-        tenant_name: str,
-        tenant_slug: str,
-    ) -> ReboundUser:
-        # 1. Validate
-        tenant_name = (tenant_name or "").strip()
-        tenant_slug = (tenant_slug or "").strip().lower()
-        if len(tenant_name) < 1 or len(tenant_name) > 255:
-            raise ValidationException(
-                message="Tenant name must be 1-255 characters.",
-                code=400,
-                data={"field": "name"},
-            )
-        if not _SLUG_RE.match(tenant_slug):
-            raise ValidationException(
-                message="Tenant slug must be lowercase alphanumeric with hyphens.",
-                code=400,
-                data={"field": "slug"},
-            )
-
-        # 2. Find the user
-        user = self._users.find_by_id(user_id)
-        if user is None:
-            raise NotFoundException(
-                message="User not found.",
-                code=404,
-            )
-
-        # 3. Slug available
-        if self._tenants.exists(slug=tenant_slug):
-            raise ConflictException(
-                message=f"Tenant slug '{tenant_slug}' is already in use.",
-                code=409,
-                data={"field": "slug", "value": tenant_slug},
-            )
-
-        # 4. Create the tenant
-        tenant = Tenant.create(name=tenant_name, slug=tenant_slug)
-        tenant = self._tenants.create(tenant)
-
-        # 5. Rebind the user to the new tenant as the OWNER.
-        #    A user can only have one tenant_id at a time
-        #    in the V4 schema, so "rebind" is the right
-        #    verb: the user leaves their personal tenant
-        #    and joins the new one.
-        user.tenant_id = tenant.id
-        user.role = Role.OWNER
-        user = self._users.update(user)
-
-        # 6. Commit
-        self._session.commit()
-
-        # 7. Return
-        return ReboundUser(tenant=tenant, user=user)
-
-
-# ---------------------------------------------------------------------------
-# AuthenticateUserService
-# ---------------------------------------------------------------------------
+# shortcut: each workspace tried costs one bcrypt check, so only the five used last are
+# tried; an older one has to be named in the request. Raise it if that becomes common.
+MAX_WORKSPACES_TRIED = 5
 
 
 class AuthenticateUserService:
-    """
-    Authenticate a user by tenant slug + email + password and issue
-    a fresh access + refresh token pair.
-
-    Flow:
-        Find user
-            ↓
-        Verify password
-            ↓
-        Check `is_active`
-            ↓
-        Generate JWT
-            ↓
-        Update last_login
-            ↓
-        Return token + user + tenant
-    """
+    """Sign in with email and password, or with a refresh token."""
 
     def __init__(self, session: Session) -> None:
         self._session = session
@@ -344,66 +157,42 @@ class AuthenticateUserService:
     def execute(
         self,
         *,
-        tenant_slug: str,
         email: str,
         password: str,
+        tenant_slug: str | None = None,
     ) -> IssuedToken:
-        # 1. Find tenant by slug
-        tenant = self._tenants.find_by_slug(tenant_slug)
-        if tenant is None:
-            # Don't reveal whether the tenant exists — return a
-            # generic unauthorized so the caller can't enumerate
-            # tenants.
-            raise UnauthorizedException(
-                message="Invalid credentials.",
-                code=401,
-            )
+        """Without ``tenant_slug`` the password decides which workspace is meant.
 
-        # 2. Find user
-        user = self._users.find_by_email(email, tenant_id=tenant.id)
-        if user is None:
-            raise UnauthorizedException(
-                message="Invalid credentials.",
-                code=401,
+        Raises ``ConflictException`` with the ``workspaces`` to choose from when
+        the same email and password open more than one.
+        """
+        if tenant_slug:
+            named = self._tenants.find_by_slug(tenant_slug)
+            found = self._users.find_by_email(email, tenant_id=named.id) if named else None
+            users = [found] if found else []
+        else:
+            users = self._users.list_active_by_email(email, limit=MAX_WORKSPACES_TRIED)
+        if not users:
+            # A fast "no" would reveal which workspaces and emails exist.
+            verify_password(password, _dummy_hash())
+        matches = [user for user in users if verify_password(password, user.hashed_password)]
+        if not matches:
+            raise UnauthorizedException(message="Invalid credentials.", code=401)
+        tenants = [self._tenants.find_by_id(user.tenant_id) for user in matches]
+        if len(matches) > 1:
+            raise ConflictException(
+                message="This account is in several workspaces. Choose one.",
+                data={"workspaces": [{"slug": t.slug, "name": t.name} for t in tenants if t]},
             )
-
-        # 3. Verify password
-        if not verify_password(password, user.hashed_password):
-            raise UnauthorizedException(
-                message="Invalid credentials.",
-                code=401,
-            )
-
-        # 4. Check active
+        user, tenant = matches[0], tenants[0]
         user.assert_can_login()
+        if tenant is None or not tenant.is_active:
+            raise ForbiddenException(message="This workspace is disabled.")
 
-        # 5. Generate tokens
-        access = create_access_token(
-            subject=str(user.id),
-            extra_claims={
-                "tenant_id": str(user.tenant_id),
-                "role": user.role.value,
-                "email": user.email,
-            },
-        )
-        refresh = create_refresh_token(
-            subject=str(user.id),
-            extra_claims={"tenant_id": str(user.tenant_id)},
-        )
-
-        # 6. Update last_login + persist
         user.record_login()
-        self._users.update(user)
+        self._users.save_last_login(user)
         self._session.commit()
-
-        return IssuedToken(
-            access_token=access,
-            refresh_token=refresh,
-            token_type="bearer",
-            expires_in=int(jwt_default_expiry().total_seconds()),
-            user=user,
-            tenant=tenant,
-        )
+        return _issue_tokens(user, tenant)
 
     def refresh(self, *, refresh_token: str) -> IssuedToken:
         """Exchange a valid refresh token for a new token pair."""
@@ -420,77 +209,49 @@ class AuthenticateUserService:
 
         user = self._users.find_by_id(user_id, tenant_id=tenant_id)
         tenant = self._tenants.find_by_id(tenant_id)
-        if user is None or tenant is None:
+        if user is None or tenant is None or not tenant.is_active:
             raise UnauthorizedException(
                 message="Refresh token references an unknown user or tenant.",
                 code=401,
             )
+        # A password change signs out every session that began before it.
+        if claims.get("pwh") != _password_fingerprint(user.hashed_password):
+            raise UnauthorizedException(message="Please sign in again.", code=401)
         user.assert_can_login()
+        return _issue_tokens(user, tenant)
 
-        access = create_access_token(
+
+@lru_cache(maxsize=1)
+def _dummy_hash() -> str:
+    return hash_password(uuid.uuid4().hex)
+
+
+def _issue_tokens(user: User, tenant: Tenant) -> IssuedToken:
+    return IssuedToken(
+        access_token=create_access_token(
             subject=str(user.id),
             extra_claims={
                 "tenant_id": str(user.tenant_id),
                 "role": user.role.value,
                 "email": user.email,
             },
-        )
-        new_refresh = create_refresh_token(
+        ),
+        refresh_token=create_refresh_token(
             subject=str(user.id),
-            extra_claims={"tenant_id": str(user.tenant_id)},
-        )
-        return IssuedToken(
-            access_token=access,
-            refresh_token=new_refresh,
-            token_type="bearer",
-            expires_in=int(jwt_default_expiry().total_seconds()),
-            user=user,
-            tenant=tenant,
-        )
-
-
-# ---------------------------------------------------------------------------
-# GetCurrentUserService
-# ---------------------------------------------------------------------------
-
-
-class GetCurrentUserService:
-    """Resolve a (user, tenant) pair from a tenant_id + user_id pair
-    (e.g. claims from a verified JWT)."""
-
-    def __init__(self, session: Session) -> None:
-        self._session = session
-        self._tenants = TenantRepository(session)
-        self._users = UserRepository(session)
-
-    def execute(self, *, user_id: uuid.UUID, tenant_id: uuid.UUID) -> tuple[User, Tenant]:
-        user = self._users.find_by_id(user_id, tenant_id=tenant_id)
-        if user is None:
-            raise UnauthorizedException(
-                message="Authenticated user no longer exists.",
-                code=401,
-            )
-        tenant = self._tenants.find_by_id(tenant_id)
-        if tenant is None:
-            raise UnauthorizedException(
-                message="Authenticated tenant no longer exists.",
-                code=401,
-            )
-        if not user.is_active or not tenant.is_active:
-            raise UnauthorizedException(
-                message="Account is inactive.",
-                code=401,
-            )
-        return user, tenant
-
-
-# ---------------------------------------------------------------------------
-# UpdateProfileService
-# ---------------------------------------------------------------------------
+            extra_claims={
+                "tenant_id": str(user.tenant_id),
+                "pwh": _password_fingerprint(user.hashed_password),
+            },
+        ),
+        token_type="bearer",
+        expires_in=int(jwt_default_expiry().total_seconds()),
+        user=user,
+        tenant=tenant,
+    )
 
 
 class UpdateProfileService:
-    """Update the current user's profile (full_name)."""
+    """Change a user's name. ``None`` leaves it as it is."""
 
     def __init__(self, session: Session) -> None:
         self._session = session
@@ -517,24 +278,8 @@ class UpdateProfileService:
         return updated
 
 
-# ---------------------------------------------------------------------------
-# CreateApiKeyService
-# ---------------------------------------------------------------------------
-
-
 class CreateApiKeyService:
-    """
-    Create a new API key for the given tenant.
-
-    Flow:
-        Generate raw key
-            ↓
-        Bcrypt-hash it
-            ↓
-        Save only the hash
-            ↓
-        Return raw key once
-    """
+    """Create an API key. Only hashes of it are stored; the raw key is returned once."""
 
     def __init__(self, session: Session) -> None:
         self._session = session
@@ -564,14 +309,8 @@ class CreateApiKeyService:
         return IssuedApiKey(api_key=saved, raw_key=raw_key)
 
 
-# ---------------------------------------------------------------------------
-# RevokeApiKeyService
-# ---------------------------------------------------------------------------
-
-
 class RevokeApiKeyService:
-    """Revoke an API key. Idempotent — revoking an already-revoked
-    key returns the same key without error."""
+    """Revoke an API key. Revoking it again returns the same key, not an error."""
 
     def __init__(self, session: Session) -> None:
         self._session = session
@@ -594,13 +333,8 @@ class RevokeApiKeyService:
         return key
 
 
-# ---------------------------------------------------------------------------
-# UpdateTenantService (helper for the PATCH /tenants/me endpoint)
-# ---------------------------------------------------------------------------
-
-
 class UpdateTenantService:
-    """Update the current tenant's name / plan / settings."""
+    """Update a tenant. ``None`` leaves a field as it is."""
 
     def __init__(self, session: Session) -> None:
         self._session = session
@@ -635,7 +369,6 @@ class UpdateTenantService:
 __all__ = [
     "AuthenticateUserService",
     "CreateApiKeyService",
-    "GetCurrentUserService",
     "IssuedApiKey",
     "IssuedToken",
     "RegisterTenantService",
@@ -646,28 +379,23 @@ __all__ = [
 ]
 
 
-# ---------------------------------------------------------------------------
-# User management: invites, roles, activation (FR-ID-02 / US-1)
-# ---------------------------------------------------------------------------
-
 INVITE_TTL = timedelta(hours=72)
 PASSWORD_RESET_TTL = timedelta(hours=1)
 
 
 def _password_fingerprint(hashed_password: str) -> str:
-    # Embedded in reset tokens: once the password changes the token stops
-    # matching, which makes each link single-use without storing anything.
+    # Embedded in reset and refresh tokens: they stop matching once the password
+    # changes, so nothing has to be stored to revoke them.
     return hashlib.sha256(hashed_password.encode()).hexdigest()[:16]
 
 
 class ManageUsersService:
-    """
-    Owner/admin user management inside one tenant.
+    """What owners and admins may do with the users of their tenant.
 
-    Rules: only owners grant owner/admin; only owners modify owners; the
-    tenant's last active owner can't be demoted or deactivated.
-    Invites are signed ``typ=invite`` tokens (no mail infrastructure); a
-    token is spent once the user exists (per-tenant unique email).
+    Only an owner may grant owner or admin, or change an owner. The last active
+    owner cannot be demoted or deactivated. No mail is sent: an invite is a
+    signed token that the caller passes on. It works once, because an email is
+    unique within the tenant.
     """
 
     def __init__(self, session: Session) -> None:
@@ -708,14 +436,13 @@ class ManageUsersService:
         target = self._users.find_by_id(user_id, tenant_id=actor.tenant_id)
         if target is None:
             raise NotFoundException(message="User not found.", code=404, data={"user_id": str(user_id)})
-        if target.role == Role.OWNER and actor.role != Role.OWNER:
-            raise ForbiddenException(message="Only an owner can modify an owner.", code=403)
+        self._assert_may_manage(actor, target)
         if role is not None:
             self._assert_may_grant(actor, role)
         removes_owner = target.role == Role.OWNER and (
             (role is not None and role != Role.OWNER) or is_active is False
         )
-        if removes_owner and self._users.count_active_owners(actor.tenant_id) <= 1:
+        if removes_owner and self._users.lock_active_owners(actor.tenant_id) <= 1:
             raise ConflictException(message="The tenant's last owner can't be removed.", code=409)
         if role is not None:
             target.change_role(role)
@@ -728,12 +455,14 @@ class ManageUsersService:
         return saved
 
     def password_reset_token(self, *, actor: User, user_id: uuid.UUID) -> str:
-        """Issue a one-hour, single-use reset link token (no mail infrastructure)."""
+        """Return a one-hour token for the caller to pass on; no mail is sent.
+
+        It works once: it stops matching as soon as the password changes.
+        """
         target = self._users.find_by_id(user_id, tenant_id=actor.tenant_id)
         if target is None:
             raise NotFoundException(message="User not found.", code=404, data={"user_id": str(user_id)})
-        if target.role == Role.OWNER and actor.role != Role.OWNER:
-            raise ForbiddenException(message="Only an owner can reset an owner's password.", code=403)
+        self._assert_may_manage(actor, target)
         return create_access_token(
             str(target.id),
             extra_claims={
@@ -743,6 +472,16 @@ class ManageUsersService:
             expires_delta=PASSWORD_RESET_TTL,
             token_type="pwreset",
         )
+
+    @staticmethod
+    def _assert_may_manage(actor: User, target: User) -> None:
+        """An admin manages members and viewers, and their own account."""
+        if (
+            target.role in (Role.OWNER, Role.ADMIN)
+            and actor.role != Role.OWNER
+            and actor.id != target.id
+        ):
+            raise ForbiddenException(message="Only an owner can manage owners and admins.", code=403)
 
     @staticmethod
     def _assert_may_grant(actor: User, role: Role) -> None:
@@ -784,7 +523,7 @@ class AcceptInviteService:
 
 
 class ResetPasswordService:
-    """Redeem a password-reset token issued by an owner/admin."""
+    """Set a new password with a token that an owner or admin issued."""
 
     def __init__(self, session: Session) -> None:
         self._session = session
@@ -800,6 +539,8 @@ class ResetPasswordService:
             tenant_id = uuid.UUID(str(claims["tenant_id"]))
         except (KeyError, ValueError) as exc:
             raise invalid from exc
+        # Hash before loading the user: a role change during this slow step must stay.
+        new_hash = hash_password(password)
         user = self._users.find_by_id(user_id, tenant_id=tenant_id)
         if (
             user is None
@@ -807,7 +548,7 @@ class ResetPasswordService:
             or claims.get("pwh") != _password_fingerprint(user.hashed_password)
         ):
             raise invalid
-        user.set_password(hash_password(password))
+        user.set_password(new_hash)
         saved = self._users.update(user)
         self._session.commit()
         return saved

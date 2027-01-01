@@ -1,26 +1,27 @@
-# 4. Role-Based Access Control (RBAC) Model
+# ADR 0004: Four fixed roles
 
-Date: 2026-07-22
-
-## Status
-
-Accepted
+- Status: accepted
+- Date: 2026-07-22, corrected 2026-12-30
 
 ## Context
 
-Within a tenant, different users require different levels of access. A flat permission model (where everyone in a tenant is an admin) is insufficient for enterprise use cases. We need a standardized way to assign permissions to users relative to a tenant.
+Not everybody in a workspace should be able to delete documents or invite people. The rights must be easy to explain and easy to check in code.
 
 ## Decision
 
-We will implement a static **Role-Based Access Control (RBAC)** model.
+Four roles in a fixed order: `viewer` < `member` < `admin` < `owner`. Each role can do everything that the lower ones can.
 
-- Users do not have global roles; their roles are contextualized to a specific `Tenant`.
-- The relationship between a `User` and a `Tenant` is mediated by a `TenantMember` entity, which holds the `Role`.
-- Roles map to specific granular permissions (e.g., `document:read`, `document:write`).
-- Initial static roles defined in code: `OWNER`, `ADMIN`, `MEMBER`, `VIEWER`.
+The role is a column of the `users` table. A user belongs to exactly one workspace. (An early plan had a separate table between users and workspaces. It was not built.)
+
+A route names the lowest role it needs, with `require_member` or `require_admin` in `Cortex/src/core/dependencies.py`. Only an owner can give or remove `admin` and `owner`, or deactivate an admin and reset their password. The last active owner cannot be removed. The full table is in [security.md](../security.md).
+
+## Why not single permissions
+
+A list of rights for each user ("may upload", "may not delete") is more flexible. It is also harder to understand, harder to test, and nobody asked for it. A single order needs one comparison.
 
 ## Consequences
 
-- **Positive:** Clear, well-understood model for authorization. Easy to map to UI concepts (e.g., a dropdown to select a user's role).
-- **Positive:** Decouples the definition of what a role can do (permissions) from the assignment of the role, allowing us to easily add new permissions to existing roles in the future.
-- **Negative:** Static roles limit flexibility. If a customer demands custom roles (e.g., a role that can read documents but not view billing), we will need to refactor the RBAC system to support dynamic, database-driven role definitions.
+- A right that does not fit the order cannot be given, for example "may read the audit log but may not invite people".
+- A person in two workspaces has two accounts with the same e-mail address. Login then asks which workspace they mean.
+- API keys do not have a role. They have scopes, which are narrower.
+- The web app hides what a role cannot do. That is only for comfort. The API checks every request.

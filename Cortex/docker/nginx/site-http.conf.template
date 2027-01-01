@@ -1,11 +1,11 @@
-# HTTP site (bootstrap / no certificate yet). Serves the API on :80 and the
-# ACME challenge so certbot can issue a certificate. Selected by
-# NGINX_SITE=http (the default) in docker/.env.
+# HTTP site, for a server without a certificate yet. Selected by NGINX_SITE=http
+# (the default) in docker/.env.
 server {
     listen      80 default_server;
     listen      [::]:80 default_server;
     server_name _;
 
+    # Let's Encrypt fetches its proof here (scripts/tls.sh issue).
     location /.well-known/acme-challenge/ {
         root /var/www/certbot;
     }

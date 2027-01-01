@@ -1,25 +1,19 @@
-"""
-REST API endpoints for the Knowledge Graph bounded context.
-"""
+"""REST API of the knowledge graph."""
 
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
 from src.core.database import get_db
-from src.core.dependencies import get_current_tenant, get_current_user, require_member
+from src.core.dependencies import get_current_tenant, require_admin
 from src.identity.domain.entities import Tenant, User
-from src.knowledge_graph.application.extraction import (
-    EntityExtractionService,
-    GraphExtractionPipeline,
-    OpenAIExtractionProvider,
-    RelationshipExtractionService,
-)
-from src.knowledge_graph.application.security import require_extraction_role
+from src.ingestion.application.services import QueueClient
+from src.ingestion.infrastructure.queue import get_arq_queue
+from src.ingestion.infrastructure.repositories import DocumentRepository
 from src.knowledge_graph.application.query.traversal import (
     GraphSearchService,
     GraphTraversalService,
@@ -27,80 +21,50 @@ from src.knowledge_graph.application.query.traversal import (
 from src.knowledge_graph.domain.value_objects import EntityType, RelationshipType
 from src.knowledge_graph.infrastructure.repositories import (
     GraphEntityRepository,
-    GraphRelationshipRepository,
 )
-from src.shared.exceptions import NotFoundException, ValidationException
+from src.shared.exceptions import NotFoundException
 
 router = APIRouter(prefix="/graph", tags=["Knowledge Graph"])
 
 
-@router.post("/extract/{document_id}", status_code=status.HTTP_200_OK)
+@router.post("/extract/{document_id}", status_code=status.HTTP_202_ACCEPTED)
 async def extract_document_graph(
     document_id: uuid.UUID,
     db: Session = Depends(get_db),
-    current=Depends(get_current_user),
-) -> dict[str, Any]:
-    """Trigger Knowledge Graph extraction on an ingested document.
-
-    The spec's Rule 2 (Phase 10) restricts the
-    trigger to ``owner`` and ``admin`` roles.
-    The check is the
-    :func:`require_extraction_role` helper from
-    :mod:`src.knowledge_graph.application.security`
-    — the helper raises 403 (cross-tenant) or
-    403 (role violation) before the LLM call
-    fires, so a forbidden request never spends
-    an OpenAI token.
-    """
-    user: User = current[0]
-    tenant: Tenant = current[1]
-    require_extraction_role(user, target_tenant_id=tenant.id)
-
-    provider = OpenAIExtractionProvider()
-    entity_svc = EntityExtractionService(provider)
-    rel_svc = RelationshipExtractionService(provider)
-    pipeline = GraphExtractionPipeline(
-        db=db,
-        entity_service=entity_svc,
-        relationship_service=rel_svc,
+    user_tenant: tuple[User, Tenant] = Depends(require_admin),
+    queue: QueueClient = Depends(get_arq_queue),
+) -> dict[str, str]:
+    """Queue a new graph extraction for a document. Admins only."""
+    _, tenant = user_tenant
+    if DocumentRepository(db).get_by_id(document_id, tenant_id=tenant.id) is None:
+        raise NotFoundException(message="Document not found.", code=404)
+    await queue.enqueue(
+        "graph_extraction_task", document_id=str(document_id), tenant_id=str(tenant.id)
     )
-
-    result = await pipeline.extract_for_document(
-        tenant_id=tenant.id,
-        document_id=document_id,
-    )
-
-    return {
-        "document_id": str(result.document_id),
-        "tenant_id": str(result.tenant_id),
-        "entities_count": len(result.entities),
-        "relationships_count": len(result.relationships),
-        "metrics": result.metrics.as_dict(),
-    }
+    return {"document_id": str(document_id), "status": "queued"}
 
 
 @router.get("/entities")
 def list_entities(
     query: str | None = None,
-    type: str | None = None,
+    type: EntityType | None = None,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     tenant: Tenant = Depends(get_current_tenant),
 ) -> dict[str, Any]:
-    """List and search entities with optional filters."""
+    """List entities by name. `query` matches a part of the name."""
     search_svc = GraphSearchService(db)
-    etype = EntityType(type) if type else None
     entities = search_svc.search_entities(
         tenant_id=tenant.id,
         query=query,
-        entity_type=etype,
+        entity_type=type,
         limit=limit,
         offset=offset,
     )
 
     entity_repo = GraphEntityRepository(db)
-    total = entity_repo.count(tenant_id=tenant.id, query=query, entity_type=etype)
+    total = entity_repo.count(tenant_id=tenant.id, query=query, entity_type=type)
 
     return {
         "items": [
@@ -129,7 +93,7 @@ def get_entity(
     db: Session = Depends(get_db),
     tenant: Tenant = Depends(get_current_tenant),
 ) -> dict[str, Any]:
-    """Get entity by ID."""
+    """Get one entity."""
     repo = GraphEntityRepository(db)
     entity = repo.get(tenant_id=tenant.id, entity_id=entity_id)
     if entity is None:
@@ -156,18 +120,17 @@ def get_entity(
 @router.get("/relationships")
 def list_relationships(
     entity_id: uuid.UUID | None = None,
-    type: str | None = None,
+    type: RelationshipType | None = None,
     limit: int = Query(default=50, ge=1, le=200),
     db: Session = Depends(get_db),
     tenant: Tenant = Depends(get_current_tenant),
 ) -> dict[str, Any]:
-    """List relationships for a tenant or specific entity."""
+    """List relationships, of one entity or of the whole workspace."""
     search_svc = GraphSearchService(db)
-    rtype = RelationshipType(type) if type else None
     rels = search_svc.search_relationships(
         tenant_id=tenant.id,
         entity_id=entity_id,
-        relationship_type=rtype,
+        relationship_type=type,
         limit=limit,
     )
 
@@ -181,7 +144,7 @@ def list_relationships(
                 "relationship_type": r.relationship_type.value if hasattr(r.relationship_type, "value") else str(r.relationship_type),
                 "confidence": r.confidence,
                 "properties": r.properties,
-                "source_chunk_id": None,  # relationships carry no source chunk; field kept for the wire shape
+                "source_chunk_id": str(r.source_chunk_id) if r.source_chunk_id else None,
                 "created_at": r.created_at.isoformat(),
             }
             for r in rels
@@ -193,20 +156,19 @@ def list_relationships(
 @router.get("/entities/{entity_id}/neighbors")
 def get_entity_neighbors(
     entity_id: uuid.UUID,
-    direction: str = "both",
-    type: str | None = None,
+    direction: Literal["both", "incoming", "outgoing"] = "both",
+    type: RelationshipType | None = None,
     limit: int = Query(default=50, ge=1, le=200),
     db: Session = Depends(get_db),
     tenant: Tenant = Depends(get_current_tenant),
 ) -> dict[str, Any]:
-    """Get adjacent neighbor entities for a given start entity."""
+    """List the entities directly connected to an entity."""
     traversal_svc = GraphTraversalService(db)
-    rtype = RelationshipType(type) if type else None
     neighbors = traversal_svc.find_neighbors(
         tenant_id=tenant.id,
         entity_id=entity_id,
         direction=direction,
-        relationship_type=rtype,
+        relationship_type=type,
         limit=limit,
     )
 
@@ -234,7 +196,7 @@ def get_shortest_path(
     db: Session = Depends(get_db),
     tenant: Tenant = Depends(get_current_tenant),
 ) -> dict[str, Any]:
-    """Find shortest path between source and target entities."""
+    """Find a shortest path between two entities. 404 when there is none within `max_depth`."""
     traversal_svc = GraphTraversalService(db)
     path = traversal_svc.find_shortest_path(
         tenant_id=tenant.id,
@@ -256,18 +218,17 @@ def get_shortest_path(
 @router.get("/search")
 def search_graph(
     query: str,
-    type: str | None = None,
+    type: EntityType | None = None,
     limit: int = Query(default=50, ge=1, le=200),
     db: Session = Depends(get_db),
     tenant: Tenant = Depends(get_current_tenant),
 ) -> dict[str, Any]:
-    """Search graph nodes and relationships."""
+    """Search entities by name and return them with their relationships."""
     search_svc = GraphSearchService(db)
-    etype = EntityType(type) if type else None
     res = search_svc.search_graph(
         tenant_id=tenant.id,
         query=query,
-        entity_type=etype,
+        entity_type=type,
         limit=limit,
     )
 
@@ -291,7 +252,7 @@ def search_graph(
                 "target_entity_id": str(r.target_entity_id),
                 "relationship_type": r.relationship_type.value if hasattr(r.relationship_type, "value") else str(r.relationship_type),
                 "confidence": r.confidence,
-                "source_chunk_id": None,  # relationships carry no source chunk; field kept for the wire shape
+                "source_chunk_id": str(r.source_chunk_id) if r.source_chunk_id else None,
             }
             for r in res["relationships"]
         ],

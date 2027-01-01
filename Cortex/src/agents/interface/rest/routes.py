@@ -1,26 +1,4 @@
-"""
-REST routes for the agents bounded context.
-
-The routes mount at ``/agents`` under the versioned
-``/api/v1`` prefix, matching the pattern in
-:mod:`src.identity.interface.rest.routes`. The shape of
-the request/response bodies is defined inline with
-Pydantic v2 models; the models live in this file so the
-route surface and the contract are in one place.
-
-Six endpoints:
-
-* ``POST   /agents``                — create a new agent
-* ``GET    /agents``                — list the tenant's agents
-* ``GET    /agents/{id}``           — fetch a single agent
-* ``PATCH  /agents/{id}``           — partial update
-* ``DELETE /agents/{id}``           — soft delete
-* ``POST   /agents/{id}/execute``   — run the agent once
-
-The :class:`AgentExecutor` is injected via FastAPI's DI
-system; the wiring is in
-:mod:`src.core.dependencies`.
-"""
+"""REST API of agents and their runs."""
 
 from __future__ import annotations
 
@@ -29,6 +7,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, status
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.orm import Session
 
 from src.agents.application.executor import AgentExecutor
 from src.agents.application.services import (
@@ -46,26 +25,17 @@ from src.agents.application.services import (
 )
 from src.agents.domain.entities import Agent, AgentStatus
 from src.agents.domain.value_objects import AgentConfiguration
-from src.core.dependencies import get_agent_executor, get_current_user, get_db
-from src.identity.domain.entities import User
-from sqlalchemy.orm import Session
-
-
-# ---------------------------------------------------------------------------
-# Pydantic request/response models
-# ---------------------------------------------------------------------------
+from src.core.dependencies import get_agent_executor, get_current_user, get_db, require_member
+from src.limits.infrastructure.request_limits import enforce_agent_run
 
 
 class AgentConfigurationPayload(BaseModel):
-    """The wire shape of :class:`AgentConfiguration`."""
-
     model_config = ConfigDict(extra="forbid")
 
     max_iterations: int = Field(10, ge=1, le=100)
     temperature: float = Field(0.2, ge=0.0, le=2.0)
     max_tokens: int = Field(1024, ge=1, le=32_000)
     allowed_tools: list[str] | None = None
-    memory_enabled: bool = False
 
 
 class CreateAgentRequest(BaseModel):
@@ -89,8 +59,6 @@ class UpdateAgentRequest(BaseModel):
 
 
 class AgentResponse(BaseModel):
-    """The wire shape of an :class:`Agent`."""
-
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
@@ -113,7 +81,7 @@ class AgentListResponse(BaseModel):
 
 
 class ExecuteAgentRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     message: str = Field(..., min_length=1, max_length=16_384)
 
@@ -127,21 +95,8 @@ class ExecuteAgentResponse(BaseModel):
     stop_reason: str | None = None
 
 
-# ---------------------------------------------------------------------------
-# F5 Part 3 — Agent Trace response models
-# ---------------------------------------------------------------------------
-
-
 class AgentToolCallSchema(BaseModel):
-    """A single, UI-ready tool-call record.
-
-    Mirrors :class:`FlattenedToolCall` from the application
-    service. The frontend only needs the three fields the
-    UI/UX spec calls out (name, result_summary, latency_ms)
-    plus ``id`` for React keys, ``status`` for visual treatment
-    of failed calls, and ``error`` for surfacing the failure
-    reason in the trace.
-    """
+    """One tool call of a run, as the trace shows it."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -149,21 +104,13 @@ class AgentToolCallSchema(BaseModel):
     name: str
     result_summary: str
     latency_ms: int | None = None
-    # ``ok`` / ``error`` / ``unknown``. Kept as a string (not
-    # an enum) so future backend statuses don't break the
-    # frontend.
+    # "ok" or "error". A string, so that a new value does not break clients.
     status: str = "ok"
     error: str | None = None
 
 
 class AgentStepSchema(BaseModel):
-    """A raw :class:`AgentStep` record.
-
-    Returned as part of the full-run endpoint. The frontend
-    usually works with :class:`AgentToolCallSchema` instead;
-    this shape is for the operator who wants to inspect the
-    run's raw structure.
-    """
+    """One step of a run: a model answer and the tool calls that followed."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -177,12 +124,10 @@ class AgentStepSchema(BaseModel):
 
 
 class AgentRunSchema(BaseModel):
-    """The full state of an :class:`AgentRun`.
+    """A run with all its steps.
 
-    Returned by ``GET /agents/runs/{run_id}``. The
-    ``tool_calls`` field is a convenience that flattens
-    ``steps`` into a single list of tool-call records (with
-    the final-answer step appended as ``generate_answer``).
+    `tool_calls` is the flat list of the calls in `steps`, plus the final answer
+    as `generate_answer`.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -204,12 +149,7 @@ class AgentRunSchema(BaseModel):
 
 
 class AgentToolCallsResponse(BaseModel):
-    """The trace payload returned by ``GET /agents/runs/{run_id}/tool-calls``.
-
-    Wraps the tool calls in an envelope so future fields
-    (pagination, summary metadata) can be added without
-    breaking existing clients.
-    """
+    """The tool calls of one run."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -217,11 +157,6 @@ class AgentToolCallsResponse(BaseModel):
     agent_id: uuid.UUID
     status: str
     tool_calls: list[AgentToolCallSchema] = Field(default_factory=list)
-
-
-# ---------------------------------------------------------------------------
-# Mapping helpers
-# ---------------------------------------------------------------------------
 
 
 def _agent_to_response(agent: Agent) -> AgentResponse:
@@ -242,7 +177,6 @@ def _agent_to_response(agent: Agent) -> AgentResponse:
                 if agent.configuration.allowed_tools is not None
                 else None
             ),
-            memory_enabled=agent.configuration.memory_enabled,
         ),
         created_at=agent.created_at,
         updated_at=agent.updated_at,
@@ -261,13 +195,8 @@ def _payload_to_value_object(
         allowed_tools=(
             frozenset(payload.allowed_tools) if payload.allowed_tools is not None else None
         ),
-        memory_enabled=payload.memory_enabled,
     )
 
-
-# ---------------------------------------------------------------------------
-# Router
-# ---------------------------------------------------------------------------
 
 router = APIRouter(prefix="/agents", tags=["agents"])
 
@@ -281,7 +210,7 @@ router = APIRouter(prefix="/agents", tags=["agents"])
 def create_agent(
     request: CreateAgentRequest,
     db: Annotated[Session, Depends(get_db)],
-    current: Annotated[tuple, Depends(get_current_user)],
+    current: Annotated[tuple, Depends(require_member)],
 ) -> AgentResponse:
     user, tenant = current
     service = CreateAgentService(db)
@@ -348,7 +277,7 @@ def update_agent(
     agent_id: uuid.UUID,
     request: UpdateAgentRequest,
     db: Annotated[Session, Depends(get_db)],
-    current: Annotated[tuple, Depends(get_current_user)],
+    current: Annotated[tuple, Depends(require_member)],
 ) -> AgentResponse:
     user, tenant = current
     service = UpdateAgentService(db)
@@ -360,7 +289,10 @@ def update_agent(
             description=request.description,
             system_prompt=request.system_prompt,
             model=request.model,
-            configuration=_payload_to_value_object(request.configuration),
+            # None means "leave the settings alone", not "back to defaults".
+            configuration=(
+                _payload_to_value_object(request.configuration) if request.configuration else None
+            ),
         )
     )
     return _agent_to_response(agent)
@@ -374,7 +306,7 @@ def update_agent(
 def delete_agent(
     agent_id: uuid.UUID,
     db: Annotated[Session, Depends(get_db)],
-    current: Annotated[tuple, Depends(get_current_user)],
+    current: Annotated[tuple, Depends(require_member)],
 ) -> None:
     user, tenant = current
     service = DeleteAgentService(db)
@@ -391,10 +323,11 @@ async def execute_agent(
     agent_id: uuid.UUID,
     request: ExecuteAgentRequest,
     db: Annotated[Session, Depends(get_db)],
-    current: Annotated[tuple, Depends(get_current_user)],
+    current: Annotated[tuple, Depends(require_member)],
     executor: Annotated[AgentExecutor, Depends(get_agent_executor)],
 ) -> ExecuteAgentResponse:
     user, tenant = current
+    enforce_agent_run(db, tenant.id)
     result = await executor.execute_async(
         tenant_id=tenant.id,
         agent_id=agent_id,
@@ -411,34 +344,6 @@ async def execute_agent(
     )
 
 
-# ---------------------------------------------------------------------------
-# F5 Part 3 — Agent Trace read endpoints
-# ---------------------------------------------------------------------------
-#
-# These endpoints expose the per-step tool-call data the
-# frontend's ``AgentTrace`` consumes. The frontend never sees
-# the in-memory ``AgentRun`` object directly; the route layer
-# translates the run + steps into a wire shape with computed
-# latency + one-line result summaries.
-#
-# **Tenant isolation.** ``ExecutionRepository.get_run`` filters
-# by ``(tenant_id, run_id)`` so a run from a different tenant
-# surfaces as 404 (not 403). The service layer raises
-# ``AgentRunNotFound``; FastAPI's exception handler converts
-# it into the project's standard error envelope.
-#
-# **No agent_id required.** Runs are identified by their
-# ``run_id`` alone. The route returns the run's ``agent_id``
-# in the response so the frontend can build a "back to agent"
-# link without a second round trip. This matches the spec's
-# ``GET /agents/runs/{id}/tool-calls`` shape.
-#
-# **Audit.** Reading a run is not currently audited — a trace
-# view is a low-value audit event and would just clutter the
-# operator's filter. We can revisit when the "shared agent run
-# link" feature ships.
-
-
 @router.get(
     "/runs/{run_id}",
     response_model=AgentRunSchema,
@@ -453,12 +358,10 @@ def get_agent_run(
     db: Annotated[Session, Depends(get_db)],
     current: Annotated[tuple, Depends(get_current_user)],
 ) -> AgentRunSchema:
-    """Return the full state of an :class:`AgentRun`.
+    """Return a run with every step the agent took.
 
-    The response carries every step the agent took during the
-    run, plus a convenience ``tool_calls`` list that flattens
-    the steps into a single ordered list of tool-call records
-    (with the synthesis step appended as ``generate_answer``).
+    `tool_calls` lists the calls of all steps in order. The final answer is the
+    last entry, named `generate_answer`.
     """
     user, tenant = current
     service = GetAgentRunService(db)
@@ -481,18 +384,10 @@ def get_agent_run_tool_calls(
     db: Annotated[Session, Depends(get_db)],
     current: Annotated[tuple, Depends(get_current_user)],
 ) -> AgentToolCallsResponse:
-    """Return the flattened tool-call list for an :class:`AgentRun`.
+    """Return a run's tool calls in order, with a short result and the time of each.
 
-    This is the endpoint the frontend's ``AgentTrace``
-    component reads. The list is in execution order, one
-    record per tool call the LLM invoked, plus a synthetic
-    ``generate_answer`` record when the run terminated with
-    a non-tool final step.
-
-    The payload is intentionally small: per-step latency, a
-    one-line result summary, and an error marker. The full
-    raw ``steps`` payload is available via
-    ``GET /agents/runs/{run_id}`` for the operator view.
+    The final answer is the last entry, named `generate_answer`. For the full
+    results use `GET /agents/runs/{run_id}`.
     """
     user, tenant = current
     service = GetAgentRunService(db)

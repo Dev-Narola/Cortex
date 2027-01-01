@@ -17,6 +17,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
 from src.core.database import Base
+from src.graph_retrieval.application.services import GraphRetrievalService
 from src.identity.infrastructure.models import TenantModel, UserModel
 from src.identity.infrastructure.security import hash_password
 from src.ingestion.infrastructure.models import DocumentChunkModel, DocumentModel
@@ -24,12 +25,12 @@ from src.knowledge_graph.application.extraction import (
     EntityExtractionService,
     GraphExtractionPipeline,
     RelationshipExtractionService,
-    RuleBasedExtractionProvider,
 )
 from src.knowledge_graph.domain.entities import GraphEntity
 from src.knowledge_graph.infrastructure.models import KGEntityModel as GraphEntityModel
 from src.knowledge_graph.infrastructure.models import KGRelationModel as GraphRelationshipModel
 from src.knowledge_graph.infrastructure.repositories import GraphEntityRepository
+from tests.helpers_graph import RuleBasedExtractionProvider
 
 
 class _AssertNoOpenTransaction(RuleBasedExtractionProvider):
@@ -109,3 +110,8 @@ async def test_no_transaction_across_awaits_and_persisted_ids(seeded):
     for r in rels:
         assert r.source_entity_id in entity_ids and r.target_entity_id in entity_ids
     assert result.metrics.chunks_processed == 2
+
+    graph = GraphRetrievalService(db)
+    question = "What does Cortex use?"
+    assert any("Cortex" in fact for fact in graph.facts(tenant_id=tenant_id, query=question))
+    assert graph.facts(tenant_id=uuid.uuid4(), query=question) == []  # another workspace

@@ -2,8 +2,8 @@ import io
 
 import pytest
 
-from src.ingestion.application.validators import FileValidator
 from src.core.config import settings
+from src.ingestion.application.validators import FileValidator
 from src.shared.exceptions import ValidationException
 
 

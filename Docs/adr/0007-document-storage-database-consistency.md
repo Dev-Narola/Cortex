@@ -1,46 +1,36 @@
-# 7. Document Storage and Database Consistency
+# ADR 0007: Files in S3, truth in PostgreSQL
 
-Date: 2026-07-22
-
-## Status
-
-Accepted
+- Status: accepted
+- Date: 2026-07-22, corrected 2026-12-30. Includes the former ADR 0005 (object storage)
 
 ## Context
 
-When a user uploads or deletes a document, two distinct systems must be updated:
-1. **PostgreSQL:** Stores the document metadata, tenant association, and processing status.
-2. **AWS S3:** Stores the physical binary file.
+An uploaded file is up to 10 MB. In the database it would make every backup large and slow. So files go to object storage (S3) and the database holds a link.
 
-Because these are separate distributed systems, they cannot participate in a single atomic transaction (two-phase commit is too complex, slow, and unreliable for this use case). We must address the following questions:
-- What happens when one system succeeds and the other fails?
-- Which system is the absolute source of truth?
-- How do we handle orphaned objects?
+Now two systems must agree, and no transaction covers both. One of them can fail after the other has finished. We must choose which kind of mistake is acceptable.
 
 ## Decision
 
-We designate **PostgreSQL as the absolute source of truth** and adopt a **"Metadata-First"** consistency strategy.
+PostgreSQL is the truth. **A file without a row is acceptable. A row without its file is not.**
 
-### 1. Document Creation Strategy
-1. **Insert Metadata (DB):** Create the document record in PostgreSQL with a `PENDING` status. Commit the transaction.
-2. **Upload Object (S3):** Stream the file to S3.
-3. **Update Metadata (DB):** Update the PostgreSQL record status to `READY` and save the S3 URI. Commit the transaction.
+**Upload**
 
-### 2. Document Deletion Strategy
-1. **Delete Metadata (DB):** Remove the document record from PostgreSQL. Commit the transaction.
-2. **Delete Object (S3):** Issue a delete request to S3.
+1. Add the row with status `pending`. Do not commit yet.
+2. Write the file to S3.
+3. Commit, then put the job in the queue.
+
+If S3 fails, the row is never committed. If the commit fails, a file is left in S3 that nobody sees. If the queue fails, the document stays `pending`, and the user can press retry.
+
+**Delete**
+
+1. Delete the row and commit. The document and its chunks are gone for the user.
+2. Delete the file. If this fails, the file is left over.
+
+Any S3-compatible storage works. The local setup uses MinIO.
 
 ## Consequences
 
-### What happens on partial failure?
-- **Upload fails:** The DB contains a `PENDING` document. The user sees the upload failed, but the metadata exists. We have no orphaned blobs in S3. The `PENDING` record can be safely retried by the user or swept by a future background job.
-- **Delete fails (DB succeeds, S3 fails):** The metadata is gone, so the document is immediately invisible to the user and the application. However, the physical blob remains in S3, becoming an **orphaned object**.
-
-### How are orphaned objects handled?
-Orphaned objects in S3 are acceptable and are considered a minor cost-inefficiency rather than a critical system failure. 
-They will be handled asynchronously:
-- We can configure an S3 Lifecycle Rule to automatically expire objects not accessed or marked by a specific tag.
-- Alternatively, a periodic background cron job can run a reconciliation process, scanning S3 keys and deleting any blobs that do not have a corresponding record in PostgreSQL.
-
-### Conclusion
-By treating the Database as the source of truth and using a Metadata-First approach, we prioritize data integrity and application consistency over storage efficiency. We accept the risk of orphaned S3 objects to avoid the much worse scenario of orphaned database records (which would cause 404s when users try to download a file that doesn't exist).
+- Left-over files cost a little money and nothing else. Nothing cleans them up today.
+- For privacy this is a weak point: after a failed delete, the content still exists in S3. The failure is in the logs.
+- The original file is kept, so a document can be processed again after an improvement, without a new upload.
+- The database backup does not contain the files.

@@ -9,9 +9,8 @@ rejection, batched request, dimension check, error classification.
 
 from __future__ import annotations
 
-import uuid
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -19,7 +18,6 @@ from src.embedding.domain.errors import (
     PermanentEmbeddingError,
     TransientEmbeddingError,
 )
-from src.embedding.domain.ports import EmbeddingProvider
 from src.embedding.infrastructure.providers.openai import OpenAIEmbeddingProvider
 
 
@@ -177,18 +175,24 @@ class TestProductionRecovery:
         assert "dimensions" not in kwargs
         assert provider.provider == "nvidia"
 
-    def test_query_and_passage_paths_share_one_factory(self, monkeypatch):
-        from src.core.config import settings
-        from src.embedding.infrastructure.providers import build_embedding_provider
-        from src.ingestion.workers.dependencies import get_embedding_provider
-        from src.retrieval.interface.dependencies import get_embedding_provider as query_side
 
-        monkeypatch.setattr(settings, "EMBEDDING_PROVIDER", "nvidia")
-        monkeypatch.setattr(settings, "NVIDIA_API_KEY", "k")
-        monkeypatch.setattr(settings, "NVIDIA_EMBEDDING_MODEL", "nvidia/nemotron-3-embed-1b")
-        assert get_embedding_provider is build_embedding_provider
-        worker, query = get_embedding_provider(), query_side()
-        assert (worker.model, worker.nim) == (query.model, query.nim) == (
-            "nvidia/nemotron-3-embed-1b",
-            True,
-        )
+@pytest.mark.asyncio
+async def test_only_questions_are_cached():
+    """Passage vectors would fill Redis, which also holds the job queue."""
+    store = {}
+
+    async def _get(key):
+        return store.get(key)
+
+    async def _set(key, value, ttl_seconds):
+        store[key] = value
+
+    provider = OpenAIEmbeddingProvider(api_key="dummy", dimensions=2)
+    provider._call_provider = AsyncMock(return_value=[[0.1, 0.2]])
+    module = "src.embedding.infrastructure.providers.openai"
+    with patch(f"{module}.get_cache", _get), patch(f"{module}.set_cache", _set):
+        await provider.embed_batch(["pgvector"])
+        assert store == {}
+        assert await provider.embed_text("pgvector") == [0.1, 0.2]
+        assert await provider.embed_text("pgvector") == [0.1, 0.2]
+    assert provider._call_provider.await_count == 2 and len(store) == 1

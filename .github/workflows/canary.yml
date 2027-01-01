@@ -1,0 +1,71 @@
+name: Canary
+
+# Four times a day: is the server in order, and does production answer one real
+# question (upload, index, search, cited chat answer)? A failed run is the
+# alert: GitHub emails the owner.
+# (GitHub pauses schedules after 60 days without a commit; it emails first.)
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: canary
+
+permissions: {}
+
+jobs:
+  ask:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Connect to the server
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          printf 'Host server\n HostName %s\n User %s\n IdentityFile ~/.ssh/deploy_key\n StrictHostKeyChecking yes\n ServerAliveInterval 30\n' \
+            "$DEPLOY_HOST" "$DEPLOY_USER" > ~/.ssh/config
+
+          # The public name stays out of the logs of this public repository.
+          PUBLIC_HOST=$(ssh server docker exec cortex-nginx printenv CORTEX_PUBLIC_HOST)
+          echo "::add-mask::$PUBLIC_HOST"
+          echo "PUBLIC_HOST=$PUBLIC_HOST" >> "$GITHUB_ENV"
+
+      # From outside: DNS, firewall, certificate, nginx, api, Postgres, Redis.
+      # Tries for a few minutes, so a deploy in progress is not an alarm.
+      - name: The site answers
+        run: curl -fsS --max-time 20 --retry 20 --retry-delay 15 --retry-all-errors "https://$PUBLIC_HOST/health/ready"
+
+      - name: Last night's backup is off the server
+        if: ${{ !cancelled() }}
+        run: |
+          log=/opt/cortex/backups/backup.log
+          ssh server "find $log -mmin -1560 | grep -q . && tail -n 1 $log | grep -q 'off-host copy ok'" \
+            || { echo "::error::No good backup in the last 26 hours. Read $log on the server."; exit 1; }
+
+      - name: The disk has room
+        if: ${{ !cancelled() }}
+        run: |
+          used=$(ssh server "df --output=pcent / | tail -n 1 | tr -dc 0-9")
+          echo "$used% used"
+          test "$used" -le 85 || { echo "::error::The disk is $used% full. A full disk stops Postgres."; exit 1; }
+
+      - name: The certificate is valid for two more weeks
+        if: ${{ !cancelled() }}
+        run: |
+          openssl s_client -connect "$PUBLIC_HOST:443" -servername "$PUBLIC_HOST" < /dev/null 2> /dev/null \
+            | openssl x509 -noout -checkend 1209600 \
+            || { echo "::error::The certificate was not renewed. Run scripts/tls.sh renew on the server."; exit 1; }
+
+      # As a user. Tried twice, so one hiccup of the free AI tier is not an alarm.
+      - name: Production answers a question
+        if: ${{ !cancelled() }}
+        run: |
+          ask() { ssh server docker exec cortex-api python scripts/canary.py "https://$PUBLIC_HOST"; }
+          ask || { echo "Failed once; trying again in 2 minutes."; sleep 120; ask; }

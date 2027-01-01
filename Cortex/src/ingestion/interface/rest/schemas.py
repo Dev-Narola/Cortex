@@ -7,8 +7,6 @@ from src.ingestion.domain.entities import DocumentStatus
 
 
 class DocumentResponse(BaseModel):
-    """Public representation of a Document."""
-
     id: uuid.UUID
     title: str
     mime_type: str
@@ -19,14 +17,14 @@ class DocumentResponse(BaseModel):
 
 
 class UrlDocumentRequest(BaseModel):
-    """Body for ``POST /documents/url``."""
+    """Body for `POST /documents/url`."""
 
     url: str = Field(..., min_length=8, max_length=2048)
     title: str | None = Field(default=None, max_length=255)
 
 
 class DocumentAcceptedResponse(BaseModel):
-    """Response returned upon successfully accepting a document for async processing."""
+    """The document is stored and waits for processing."""
 
     id: uuid.UUID
     status: DocumentStatus
@@ -36,19 +34,14 @@ class DocumentAcceptedResponse(BaseModel):
 
 
 class DocumentStatusProgress(BaseModel):
-    """Optional progress detail within a status response."""
+    """The step that is running now."""
 
     stage: str
-    chunks_created: int | None = None
 
 
 class DocumentStatusResponse(BaseModel):
-    """
-    Detailed status response for async polling.
-
-    Clients poll GET /documents/{id}/status after upload.
-    The lifecycle is:  pending → parsing → chunking → indexed | failed
-    """
+    """The state of a document: pending → parsing → chunking → embedding → indexed,
+    or failed."""
 
     document_id: uuid.UUID
     status: DocumentStatus
@@ -58,8 +51,6 @@ class DocumentStatusResponse(BaseModel):
 
 
 class PaginatedDocumentResponse(BaseModel):
-    """Paginated list of documents."""
-
     items: list[DocumentResponse]
     total: int
     limit: int

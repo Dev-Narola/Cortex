@@ -1,8 +1,7 @@
 """
 Unit tests for the Tenant domain entity.
 
-These tests are pure-Python — no DB, no network, no fixtures beyond
-resetting the in-memory slug registry between tests. They cover:
+These tests are pure-Python — no DB, no network. They cover:
 
 * the field defaults
 * each business rule the entity is required to enforce
@@ -18,20 +17,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from src.identity.domain.entities import Plan, Tenant
-from src.shared.exceptions import ConflictException, ValidationException
-
-# ---------------------------------------------------------------------------
-# Test isolation: the slug registry is a class-level set. Reset it before
-# every test so that order does not matter and a failure cannot leak.
-# ---------------------------------------------------------------------------
-
-
-@pytest.fixture(autouse=True)
-def _reset_slug_registry():
-    Tenant.reset_slug_registry()
-    yield
-    Tenant.reset_slug_registry()
-
+from src.shared.exceptions import ValidationException
 
 # ---------------------------------------------------------------------------
 # Happy-path construction
@@ -111,44 +97,6 @@ def test_tenant_name_too_long_raises():
 
     assert "cannot exceed" in exc_info.value.message
     assert exc_info.value.data["field"] == "name"
-
-
-# ---------------------------------------------------------------------------
-# Business rule: slug must be unique
-# ---------------------------------------------------------------------------
-
-
-def test_duplicate_slug_raises_conflict():
-    Tenant.create(name="Acme", slug="acme")
-
-    with pytest.raises(ConflictException) as exc_info:
-        Tenant.create(name="Acme 2", slug="acme")
-
-    assert "already in use" in exc_info.value.message
-    assert exc_info.value.data == {"field": "slug", "value": "acme"}
-
-
-def test_duplicate_slug_after_normalization_raises_conflict():
-    Tenant.create(name="Acme", slug="acme")
-
-    with pytest.raises(ConflictException):
-        Tenant.create(name="Acme 2", slug="  ACME  ")
-
-
-def test_release_slug_allows_reuse():
-    Tenant.create(name="Acme", slug="acme")
-    Tenant.release_slug("acme")
-
-    # Should not raise — slug was released.
-    second = Tenant.create(name="Acme Reborn", slug="acme")
-    assert second.slug == "acme"
-
-
-def test_seed_slug_marks_a_slug_as_taken():
-    Tenant.seed_slug("seeded")
-
-    with pytest.raises(ConflictException):
-        Tenant.create(name="Z", slug="seeded")
 
 
 # ---------------------------------------------------------------------------
@@ -289,48 +237,6 @@ def test_change_plan_rejects_invalid_value():
 
     with pytest.raises(ValidationException):
         tenant.change_plan("platinum")
-
-
-def test_change_slug_releases_old_and_reserves_new():
-    tenant = Tenant.create(name="Acme", slug="acme")
-
-    tenant.change_slug("acme-reborn")
-
-    assert tenant.slug == "acme-reborn"
-    # The old slug is free to be taken by a different tenant.
-    other = Tenant.create(name="Other", slug="acme")
-    assert other.slug == "acme"
-
-
-def test_change_slug_to_already_taken_raises_and_preserves_old():
-    Tenant.create(name="A", slug="alpha")
-    tenant = Tenant.create(name="B", slug="beta")
-
-    with pytest.raises(ConflictException):
-        tenant.change_slug("alpha")
-
-    assert tenant.slug == "beta"
-
-
-def test_activate_and_deactivate_toggle_is_active():
-    tenant = Tenant.create(name="Acme", slug="acme", is_active=False)
-    assert tenant.is_active is False
-
-    tenant.activate()
-    assert tenant.is_active is True
-
-    tenant.deactivate()
-    assert tenant.is_active is False
-
-
-def test_activate_when_already_active_is_idempotent_and_does_not_bump():
-    tenant = Tenant.create(name="Acme", slug="acme", is_active=True)
-    before = tenant.updated_at
-
-    tenant.activate()
-
-    assert tenant.is_active is True
-    assert tenant.updated_at == before
 
 
 # ---------------------------------------------------------------------------

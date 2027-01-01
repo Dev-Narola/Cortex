@@ -1,274 +1,150 @@
-
-# =============================================================================
-# Cortex — production docker-compose
-# =============================================================================
-  #
-# One EC2 host runs the full platform:
+# Cortex in production: one server, five containers.
 #
-#     [public]  ──►  nginx  ──►  api (uvicorn, WORKERS replicas)
-#                       │                │
-#                       │                ▼
-#                       │            postgres ◄── alembic migrations
-#                       │                ▲
-#                       ▼                │
-#                   worker (arq) ────────┘
-#                       │
-#                       ▼
-#                    redis
+#   internet -> nginx -> api ----> postgres, redis
+#                        worker -> postgres, redis
 #
-# All five services share a private network. Only nginx publishes
-# ports to the host. The api and worker have no port mapping
-# because they are never reached directly from outside — only via
-# nginx (and, in front of nginx, the ALB).
+# Only nginx is public. scripts/deploy.sh builds the image on the server and
+# starts this file.
 #
-# Secrets are *not* baked into the image. ``start.sh`` inside the
-# api/worker containers pulls them from AWS Secrets Manager on
-# boot (using the EC2 instance role) and renders them to a tmpfs
-# at ``/run/secrets/.env``. Postgres uses the environment
-# variables directly — no .env file on disk.
+# Two env files stay on the server and never go into git:
+#   ../.env   settings and secrets the app reads (src/core/config.py)
+#   ./.env    values this file reads as ${...}: POSTGRES_PASSWORD, NGINX_SITE,
+#             CORTEX_PUBLIC_HOST, and CORTEX_IMAGE_TAG, which deploy.sh writes
 #
-# Image registry
-# --------------
-# The default ``image:`` values point at ``ghcr.io/<owner>/cortex``
-# so the same compose file works whether you push the image from
-# CI or pull a pre-built one. Override ``CORTEX_IMAGE`` /
-# ``CORTEX_IMAGE_TAG`` at deploy time.
-# =============================================================================
+# The memory limits are for a 1 GB server with swap.
 
 name: cortex-prod
 
-# ---------------------------------------------------------------------------
-# Networks
-# ---------------------------------------------------------------------------
-# A single private bridge. ``internal: false`` so the containers
-# can reach the AWS APIs (Secrets Manager, S3) via the host's
-# egress. No service publishes anything except nginx.
 networks:
   cortex-internal:
+    # The default, but without this line compose sees a changed network and wants to
+    # make it again while the old containers still use it.
     driver: bridge
     name: cortex-internal
 
-# ---------------------------------------------------------------------------
-# Volumes
-# ---------------------------------------------------------------------------
-# Postgres data and redis data are named volumes so they survive
-# container restarts and ``docker compose down`` (which only
-# removes the containers, not the volumes). The ``secrets`` tmpfs
-# is a per-container mount created in the api/worker service
-# definitions; it is not declared here.
+# These survive "docker compose down". "down -v" deletes them.
 volumes:
   postgres_data:
     name: cortex_postgres_data
   redis_data:
     name: cortex_redis_data
-  nginx_logs:
-    name: cortex_nginx_logs
 
-# ---------------------------------------------------------------------------
-# x-anchors — DRY defaults shared across the api and worker
-# ---------------------------------------------------------------------------
-# Both services share the same image, secrets pipeline, and
-# configuration. ``x-cortex-common`` is the single source of
-# truth for the platform-level environment that does not vary by
-# role. The role-specific services override only what differs.
-# Shared environment. Services merge it with ``<<: *cortex-env`` inside
-# their own ``environment:`` (a plain ``<<: *cortex-common`` would let a
-# service-level ``environment:`` silently replace all of it).
+# Docker keeps container logs for ever unless told otherwise.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+# Services merge this into their own "environment:". An "environment:" in
+# x-cortex-common would be replaced as a whole by the service's.
 x-cortex-env: &cortex-env
   ENVIRONMENT: production
   DEBUG: "false"
-  LOG_FORMAT: json
-  TZ: UTC
-  # Secrets come from ../.env (env_file); Secrets Manager is not used on
-  # this host. start.sh still verifies the required ones are present.
-  SECRETS_MANAGER_ENABLED: "false"
-  AWS_REGION: ${AWS_REGION:-eu-north-1}
-  AWS_DEFAULT_REGION: ${AWS_REGION:-eu-north-1}
+  CORTEX_IMAGE_TAG: ${CORTEX_IMAGE_TAG}  # shown as git_sha by /system/status
   DB_POOL_SIZE: "5"
   DB_MAX_OVERFLOW: "5"
   BEHIND_PROXY: "true"
   TRUSTED_PROXY_CIDRS: "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
-  # Browser origins allowed to call the API: the Vercel frontend + local dev.
-  # Override per host with CORS_ALLOWED_ORIGINS=... (comma-separated).
+  # Websites that may call the API from a browser, separated by commas.
   CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-https://cortex-red-three.vercel.app,http://localhost:3000}
-  TRUSTED_HOSTS: ${TRUSTED_HOSTS:-*}
+  # The health checks call the API as "localhost".
+  TRUSTED_HOSTS: ${TRUSTED_HOSTS:-${CORTEX_PUBLIC_HOST:-*}},localhost,127.0.0.1
+  # Redis is small. An old ../.env may still say 7 days.
+  EMBEDDING_CACHE_TTL_SECONDS: "3600"
 
 x-cortex-common: &cortex-common
-  # Load application secrets from the host .env file into the container.
-  # When SECRETS_MANAGER_ENABLED=false, start.sh relies on these vars
-  # being present in the container environment directly.
-  # Path is relative to this compose file's location (docker/).
   env_file:
     - ../.env
   build:
     context: ..
     dockerfile: docker/Dockerfile
-  image: ${CORTEX_IMAGE:-ghcr.io/cortex/cortex}:${CORTEX_IMAGE_TAG:-latest}
+  image: ${CORTEX_IMAGE:-ghcr.io/cortex/cortex}:${CORTEX_IMAGE_TAG:?deploy.sh writes it to docker/.env}
+  # Built on this server. Without this, compose looks for a missing tag in a registry we do not own.
+  pull_policy: never
   restart: unless-stopped
-  init: true
-  # The non-root user from the Dockerfile is ``cortex`` (uid
-  # 10001). The two service definitions override this only when
-  # they need to drop further privileges.
   user: "10001:10001"
-  # Read-only filesystem with explicit writable tmpfs mounts is
-  # the strongest production posture for the api/worker
-  # containers — neither process needs to write to ``/app``.
   read_only: true
   tmpfs:
     - /tmp
-    - /home/cortex/.cache
   networks:
     - cortex-internal
-  # Drop most capabilities. The api/worker have no need for
-  # anything beyond a normal Linux process. ``NET_BIND_SERVICE``
-  # is excluded because the api listens on a non-privileged
-  # port inside the container (8000) and never binds to 80/443
-  # directly.
   cap_drop:
     - ALL
-  # ``no-new-privileges`` is a one-way trip that prevents the
-  # process from escalating via setuid binaries — a
-  # defence-in-depth measure on top of the non-root user.
   security_opt:
     - "no-new-privileges:true"
-  # Mem/CPU limits. Tuned for a t3.small (2GB RAM, 2 vCPU);
-  # raise both for larger instances. The ``deploy.resources``
-  # block is ignored by classic docker-compose but honoured by
-  # ``docker swarm`` mode — kept here so a future migration to
-  # swarm / ECS does not require a compose rewrite.
-  mem_limit: 1g
-  mem_reservation: 512m
   cpus: "1.0"
-  # Healthcheck mirrors the in-container ``HEALTHCHECK`` so
-  # ``docker compose ps`` shows the same state the orchestrator
-  # sees. nginx also has a separate check below.
-  healthcheck:
-    test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8000/health"]
-    interval: 30s
-    timeout: 5s
-    retries: 3
-    start_period: 30s
-  # Shared tmpfs that ``start.sh`` writes the rendered secrets
-  # to. ``size=1m`` is generous for a 30-line env file. The
-  # tmpfs is private to each container — secrets are never
-  # visible to other containers on the network.
-  volumes:
-    - type: tmpfs
-      target: /run/secrets
-      tmpfs:
-        size: 1m
-        mode: 0700
+  logging: *logging
 
-# ---------------------------------------------------------------------------
-# Services
-# ---------------------------------------------------------------------------
 services:
-  # -------------------------------------------------------------------------
-  # api — the FastAPI application
-  # -------------------------------------------------------------------------
   api:
     <<: *cortex-common
     container_name: cortex-api
-    # The api role is the default in the Dockerfile (``CMD
-    # ["api"]``), so we do not need to set ``command:`` here
-    # unless overriding the worker count.
     command: ["api"]
     environment:
       <<: *cortex-env
-      API_WORKERS: "${API_WORKERS:-1}"  # 1 fits the 1 GB host; raise with RAM
-      API_WORKER_TIMEOUT: "60"
-      # Only the api migrates; two concurrent alembic runs could collide.
-      RUN_DB_MIGRATIONS_ON_START: "true"
-      # The web service must reach S3 (uploads), Secrets
-      # Manager (boot), and the public LLM APIs (chat). The
-      # egress is fine; this is documentation more than
-      # configuration.
+      API_WORKERS: "${API_WORKERS:-1}"  # each one needs memory and up to 20 database connections
+      # Only the api migrates: two Alembic runs at once could collide.
+      # deploy.sh turns it off when it starts an older version.
+      RUN_DB_MIGRATIONS_ON_START: "${RUN_DB_MIGRATIONS_ON_START:-true}"
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
-    # The api does not publish a host port directly; nginx
-    # reaches it on the private network at api:8000. We expose
-    # 8000 to the host only as a debugging affordance — the
-    # comment makes the intent obvious to anyone reading.
     ports:
-      - "127.0.0.1:8000:8000"   # localhost-only debug; nginx fronts the public port
-    # The api never needs to write to ``/app``; it only writes
-    # to ``/tmp`` (via the tmpfs above). The read_only flag in
-    # the anchor makes that a hard constraint.
+      - "127.0.0.1:8000:8000"  # for deploy.sh and for checks on the server itself
+    mem_limit: 350m
+    healthcheck:
+      # Not /health/ready: a restart of the api does not repair Postgres.
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
 
-  # -------------------------------------------------------------------------
-  # worker — the Arq ingestion worker
-  # -------------------------------------------------------------------------
   worker:
     <<: *cortex-common
     container_name: cortex-worker
     command: ["worker"]
-    # The worker does not listen on any port. The image still
-    # EXPOSEs 8000 for symmetry; that is harmless when no
-    # ``ports:`` mapping is declared.
+    environment:
+      <<: *cortex-env
+      ARQ_MAX_JOBS: "${ARQ_MAX_JOBS:-2}"
+      RUN_DB_MIGRATIONS_ON_START: "false"
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
-      # Healthy api == migrations applied.
+      # A healthy api means the migrations are done.
       api:
         condition: service_healthy
-    environment:
-      <<: *cortex-env
-      ARQ_MAX_JOBS: "${ARQ_MAX_JOBS:-4}"
-      ARQ_JOB_TIMEOUT_SECONDS: "300"
-      ARQ_MAX_TRIES: "4"
-      RUN_DB_MIGRATIONS_ON_START: "false"
-    # The worker is CPU-light and memory-light per job but
-    # benefits from a slightly higher memory ceiling than the
-    # api when many embeddings are in flight.
-    mem_limit: 1.5g
-    mem_reservation: 768m
-    cpus: "1.0"
-    # The worker serves no HTTP, so the inherited curl :8000 check could
-    # only ever report "unhealthy". arq --check reads the worker's own
-    # health record from Redis.
+    mem_limit: 450m
     healthcheck:
-      test: ["CMD", "python", "-m", "arq", "--check", "src.ingestion.workers.worker.WorkerSettings"]
+      # The worker writes this key every minute and it expires after 61 s.
+      # "arq --check" reads the same key but imports the whole app first.
+      test:
+        - CMD
+        - python
+        - -c
+        - "import os, sys, redis; sys.exit(not redis.Redis.from_url(os.environ['REDIS_URL']).exists('arq:queue:health-check'))"
       interval: 60s
       timeout: 10s
       retries: 3
-      start_period: 30s
+      start_period: 60s
 
-  # -------------------------------------------------------------------------
-  # postgres — primary relational store
-  # -------------------------------------------------------------------------
-  # Self-managed Postgres on the same host. The blueprint's
-  # explicit trade-off: "start on plain EC2 with self-managed
-  # Postgres, migrate to RDS only when an operational pain
-  # justifies it." Volume is on a named volume so ``docker
-  # compose down`` does not delete the data; ``docker compose
-  # down -v`` does (and is documented in backup.md).
   postgres:
     image: pgvector/pgvector:pg16
     container_name: cortex-postgres
     restart: unless-stopped
-    user: "999:999"   # postgres image's default UID/GID
+    user: "999:999"
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-cortex}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in the env file or .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in docker/.env}
       POSTGRES_DB: ${POSTGRES_DB:-cortex}
-      # PGTUNE-style baseline. These are the docker-entrypoint
-      # variables the official image respects; they are not
-      # full ``postgresql.conf`` settings but they cover the
-      # common case.
       POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      # Custom postgresql.conf — small but production-aware.
-      # Mounted read-only so the container cannot accidentally
-      # rewrite it at runtime. The path is relative to this
-      # compose file's location (``Docker/``); the
-      # ``./postgres/postgresql.conf`` reference resolves
-      # to ``Docker/postgres/postgresql.conf`` on the host.
       - ./postgres/postgresql.conf:/etc/postgresql/postgresql.conf:ro
     command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf"]
     networks:
@@ -279,16 +155,9 @@ services:
       timeout: 5s
       retries: 10
       start_period: 30s
-    # The DB is not reachable from the host. Debug access goes
-    # through ``docker compose exec postgres psql -U cortex``.
-    # If you need a host-side psql for one-off work, add a
-    # ``ports:`` mapping temporarily.
-    mem_limit: 1g
-    mem_reservation: 512m
+    mem_limit: 300m
+    logging: *logging
 
-  # -------------------------------------------------------------------------
-  # redis — cache + Arq broker
-  # -------------------------------------------------------------------------
   redis:
     image: redis:7-alpine
     container_name: cortex-redis
@@ -306,57 +175,37 @@ services:
       timeout: 5s
       retries: 5
       start_period: 5s
-    mem_limit: 320m
-    mem_reservation: 128m
+    mem_limit: 96m
+    logging: *logging
 
-  # -------------------------------------------------------------------------
-  # nginx — reverse proxy + TLS terminator (when configured)
-  # -------------------------------------------------------------------------
-  # nginx is the only service exposed to the public. It serves
-  # the static ``/var/www/html`` directory (placeholder for a
-  # future frontend) and reverse-proxies everything else to the
-  # api. Health checks come from the ALB at ``/health``.
   nginx:
-    image: nginx:1.27-alpine
+    image: nginx:1.30.9-alpine
     container_name: cortex-nginx
     restart: unless-stopped
     environment:
       CORTEX_PUBLIC_HOST: ${CORTEX_PUBLIC_HOST:-localhost}
     ports:
-      # The public surface. ALB is in front of these.
       - "80:80"
       - "443:443"
     volumes:
-      # Read-only configs. Edit on the host and restart the
-      # container to apply. The path is relative to this
-      # compose file's location (``Docker/``); the
-      # ``./nginx/*`` references resolve to
-      # ``Docker/nginx/*`` on the host.
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
-      # Site template chosen by NGINX_SITE (http | tls); the image renders
-      # it to conf.d/default.conf with envsubst (CORTEX_PUBLIC_HOST).
+      # http or tls. The image fills in CORTEX_PUBLIC_HOST when it starts.
       - ./nginx/site-${NGINX_SITE:-http}.conf.template:/etc/nginx/templates/default.conf.template:ro
       - ./nginx/cortex-locations.conf:/etc/nginx/cortex-locations.conf:ro
-      # certbot webroot + certificates (written by the certbot container).
+      # Written by scripts/tls.sh.
       - /opt/cortex/acme:/var/www/certbot:ro
       - /opt/cortex/letsencrypt:/etc/letsencrypt:ro
-      # Writable directory for cached bodies, temp files, and
-      # the access/error logs that the docker compose ``logs``
-      # command tails.
-      - nginx_logs:/var/log/nginx
     depends_on:
       api:
         condition: service_healthy
     networks:
       - cortex-internal
     healthcheck:
-      # ``/health`` is proxied to the api. A 200 from nginx
-      # therefore means: nginx up, api up, api healthy. This
-      # is what the ALB target group should poll.
+      # Goes through to the api, so "healthy" means nginx and the api both answer.
       test: ["CMD", "wget", "-q", "-O-", "http://localhost/health"]
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 10s
-    mem_limit: 256m
-    mem_reservation: 64m
+    mem_limit: 64m
+    logging: *logging

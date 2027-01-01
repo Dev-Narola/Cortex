@@ -1,6 +1,6 @@
 import io
 import uuid
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -77,10 +77,28 @@ async def test_create_document_service_upload_fails(mock_repo, mock_storage, ten
             file_obj=file_obj,
         )
 
-    # Repository must have been asked to mark the document as FAILED
-    mock_repo.update_status.assert_called_once()
-    call_kwargs = mock_repo.update_status.call_args
-    assert call_kwargs.kwargs["status"] == DocumentStatus.FAILED
+    mock_repo.commit.assert_not_called()  # so the row is rolled back
+
+
+@pytest.mark.asyncio
+async def test_the_row_is_committed_before_the_job_is_queued(mock_repo, mock_storage, tenant_id):
+    """A fast worker used to find no row and drop the document."""
+    mock_storage.upload.return_value = "s3://bucket/test.pdf"
+    order = []
+    mock_repo.commit.side_effect = lambda: order.append("commit")
+    queue = MagicMock()
+    queue.enqueue = AsyncMock(side_effect=lambda *a, **k: order.append("enqueue"))
+    doc = await CreateDocumentService(mock_repo, mock_storage, queue).execute(
+        tenant_id=tenant_id,
+        created_by=tenant_id,
+        filename="test.pdf",
+        mime_type="application/pdf",
+        file_obj=io.BytesIO(b"test content"),
+    )
+    assert order == ["commit", "enqueue"]
+    queue.enqueue.assert_awaited_once_with(
+        "ingest_document_task", document_id=str(doc.id), tenant_id=str(tenant_id)
+    )
 
 
 # ---------------------------------------------------------------------------

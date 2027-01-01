@@ -6,7 +6,9 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from src.main import app, global_exception_handler
+from src.core.middleware import LoggingMiddleware
+from src.main import _cors_origins, app, global_exception_handler
+from src.observability.infrastructure.metrics import HTTP_REQUESTS_TOTAL
 
 
 def test_app_create():
@@ -17,35 +19,9 @@ def test_app_create():
     assert response.json() == {"message": "Welcome to Cortex API"}
 
 
-# ---------------------------------------------------------------------------
-# V11.5 — global exception handler CORS coverage
-# ---------------------------------------------------------------------------
-# The default ``@app.exception_handler(Exception)`` returns a
-# ``JSONResponse`` that, in some Starlette/FastAPI middleware
-# orderings, reaches the browser WITHOUT the
-# ``Access-Control-Allow-Origin`` header. The browser then
-# misreports the 500 as ``blocked by CORS policy``, hiding
-# the real stack trace from the operator. The handler we
-# ship mirrors the CORS settings on the response so a
-# server-side 500 always reaches the browser as a server
-# error. The tests below pin the contract.
-# ---------------------------------------------------------------------------
-
-
 def _build_isolated_app() -> FastAPI:
-    """Build a minimal FastAPI app with the same exception
-    handler as production.
-
-    The test app has no routes — we drive the handler
-    directly by raising in a one-off endpoint. The handler
-    is the one wired in :mod:`src.main`, so the behaviour
-    is identical to production.
-    """
+    """Production's catch-all handler on an app with one failing route."""
     test_app = FastAPI()
-    # Re-register the production handler. The FastAPI
-    # decorator syntax keeps the same behaviour; we just
-    # point it at a different app instance so the test
-    # doesn't need the full CORS / DB middleware stack.
     test_app.add_exception_handler(Exception, global_exception_handler)
 
     @test_app.get("/boom")
@@ -65,31 +41,42 @@ def test_global_exception_handler_returns_500():
     assert body == {"code": 500, "message": "Internal Server Error", "data": None}
 
 
-def test_global_exception_handler_echoes_request_origin():
-    """The handler sets ``Access-Control-Allow-Origin`` to
-    the request's ``Origin`` so a 500 from a browser fetch
-    is reported as a server error, not a CORS failure."""
+@pytest.mark.parametrize(
+    ("origin", "allowed"), [("https://app.example.com", True), ("https://evil.example", False)]
+)
+def test_a_500_reaches_only_the_allowed_origins(monkeypatch, origin, allowed):
+    """Without the header the browser reports a CORS error and hides the 500."""
+    monkeypatch.setattr("src.main._cors_origins", ["https://app.example.com"])
     client = TestClient(_build_isolated_app(), raise_server_exceptions=False)
-    response = client.get("/boom", headers={"Origin": "http://localhost:3000"})
-    assert response.status_code == 500
-    assert response.headers.get("access-control-allow-origin") == "http://localhost:3000"
-    # Credentials must be advertised so the browser
-    # forwards cookies on the subsequent retry.
-    assert response.headers.get("access-control-allow-credentials") == "true"
-    # And ``Vary: Origin`` so caches don't serve the
-    # response to a different origin.
-    assert "Origin" in response.headers.get("vary", "")
+    headers = client.get("/boom", headers={"Origin": origin}).headers
+    assert headers.get("access-control-allow-origin") == (origin if allowed else None)
+    assert headers["vary"] == "Origin"
 
 
-def test_global_exception_handler_falls_back_to_wildcard_when_no_origin():
-    """A request without an ``Origin`` header (curl, a
-    server-to-server probe) still gets a usable CORS
-    response — the wildcard keeps it broadly compatible."""
-    client = TestClient(_build_isolated_app(), raise_server_exceptions=False)
-    response = client.get("/boom")
-    assert response.status_code == 500
-    assert response.headers.get("access-control-allow-origin") == "*"
+def test_the_browser_may_read_when_to_try_again():
+    """Without this header the web app cannot count down after a rate limit."""
+    origin = _cors_origins[0]
+    headers = TestClient(app).get("/", headers={"Origin": origin}).headers
+    assert headers["access-control-expose-headers"] == "Retry-After"
 
 
-if __name__ == "__main__":
-    pytest.main([__file__])
+@pytest.mark.parametrize(
+    ("method", "path", "body", "status"),
+    [("GET", "/nowhere", None, 404), ("POST", "/api/v1/auth/login", {"password": "hunter2"}, 422)],
+)
+def test_every_error_has_the_same_shape(method, path, body, status):
+    response = TestClient(app).request(method, path, json=body)
+    error = response.json()
+    assert response.status_code == error["code"] == status
+    assert set(error) == {"code", "message", "data"} and error["message"]
+    assert response.headers["x-request-id"] and "hunter2" not in response.text
+
+
+def test_a_crash_can_be_found_in_the_logs_and_the_metrics():
+    test_app = _build_isolated_app()
+    test_app.add_middleware(LoggingMiddleware)
+    counter = HTTP_REQUESTS_TOTAL.labels("GET", "/boom", "500")
+    before = counter._value.get()
+    response = TestClient(test_app, raise_server_exceptions=False).get("/boom")
+    assert response.status_code == 500 and response.headers["x-request-id"]
+    assert counter._value.get() == before + 1

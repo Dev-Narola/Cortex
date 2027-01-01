@@ -4,12 +4,10 @@ Unit tests for Knowledge Graph GraphQL API router and resolvers.
 
 from __future__ import annotations
 
-import uuid
-from unittest.mock import MagicMock, patch
-
 import pytest
 from fastapi.testclient import TestClient
 
+from src.core.dependencies import get_db
 from src.identity.infrastructure.security import create_access_token
 from src.knowledge_graph.domain.entities import GraphEntity, GraphRelationship
 from src.knowledge_graph.domain.value_objects import EntityType, RelationshipType
@@ -17,7 +15,6 @@ from src.knowledge_graph.infrastructure.repositories import (
     GraphEntityRepository,
     GraphRelationshipRepository,
 )
-from src.core.dependencies import get_db
 from src.main import app
 
 
@@ -60,28 +57,19 @@ def test_graphql_entities_query(client, db_session, tenant_id):
     assert entities[0]["name"] == "GraphQLNode"
 
 
-def test_graphql_create_entity_mutation(client, tenant_id):
-    mutation = """
-    mutation {
-        createEntity(
-            name: "NewEntity",
-            entityType: "concept",
-            description: "Created via GraphQL"
-        ) {
-            id
-            name
-            entityType
-            description
-        }
-    }
-    """
-    response = client.post("/graphql", json={"query": mutation})
-    assert response.status_code == 200
-    res_data = response.json()
-    assert "data" in res_data
-    created = res_data["data"]["createEntity"]
-    assert created["name"] == "NewEntity"
-    assert created["entityType"] == "concept"
+def test_graphql_is_read_only_and_caps_the_page_size(client, db_session, tenant_id):
+    """Viewers can reach this endpoint, and a page must not load a whole graph."""
+    repo = GraphEntityRepository(db_session)
+    for i in range(201):
+        repo.create(
+            GraphEntity.create(tenant_id=tenant_id, name=f"n{i}", entity_type=EntityType.CONCEPT)
+        )
+    db_session.commit()
+
+    body = client.post("/graphql", json={"query": "{ entities(limit: 100000) { id } }"}).json()
+    assert len(body["data"]["entities"]) == 200
+    body = client.post("/graphql", json={"query": 'mutation { deleteEntity(id: "x") }'}).json()
+    assert body.get("errors")
 
 
 def test_graphql_neighbors_query(client, db_session, tenant_id):

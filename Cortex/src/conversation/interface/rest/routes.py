@@ -1,22 +1,7 @@
-"""
-REST API for the conversation bounded context.
+"""REST routes for conversations. The chat itself runs over the WebSocket.
 
-Endpoints:
-
-* ``POST   /conversations``                   — start a new conversation
-* ``GET    /conversations``                   — list the current user's conversations
-* ``GET    /conversations/{id}``              — fetch a conversation (and its messages)
-* ``GET    /conversations/{id}/messages``     — fetch a conversation's messages
-* ``DELETE /conversations/{id}``              — delete a conversation
-
-All routes enforce tenant isolation at the SQL level via the
-repository; the route layer only re-checks tenant membership to
-produce clear 404s.
-
-Authentication: the standard JWT bearer flow through
-``get_current_user``. WebSocket streaming lives in a sibling module
-(``interface/websocket/routes.py``) so the protocol can evolve
-independently of REST.
+A conversation belongs to one user. Everybody else gets 404, not 403, so its
+existence stays secret.
 """
 
 from __future__ import annotations
@@ -37,80 +22,11 @@ from src.conversation.infrastructure.repositories import (
 )
 from src.core.dependencies import get_current_user, get_db
 from src.ingestion.infrastructure.models import DocumentChunkModel, DocumentModel
-from src.core.database import get_db as _get_db
+from src.observability.application.audit_service import record_audit
+from src.observability.domain.entities import AuditAction
 from src.shared.exceptions import NotFoundException
 
-# V4 Phase 30 — audit event wiring for the
-# conversation lifecycle (create, access, delete).
-# The audit log is append-only; a failed audit write
-# is logged at CRITICAL but never re-raises (the
-# underlying action has already succeeded).
-from src.observability.application.audit_service import (  # noqa: E402
-    AuditRecordingError,
-    AuditService,
-)
-from src.observability.domain.entities import AuditAction  # noqa: E402
-from src.observability.infrastructure.repositories import (  # noqa: E402
-    AuditSqlRepository,
-)
-
-
 router = APIRouter(prefix="/conversations", tags=["conversations"])
-
-
-# ---------------------------------------------------------------------------
-# V4 Phase 30 — audit helpers
-# ---------------------------------------------------------------------------
-
-
-def _client_ip(request: Request) -> str | None:
-    """Best-effort client IP extraction for the audit row.
-
-    See ``src.identity.interface.rest.routes`` for
-    the same helper.
-    """
-    xff = request.headers.get("x-forwarded-for")
-    if xff:
-        return xff.split(",")[0].strip()
-    if request.client is not None:
-        return request.client.host
-    return None
-
-
-def _safe_audit(
-    db: Session,
-    *,
-    tenant_id: uuid.UUID,
-    action: AuditAction,
-    actor_user_id: uuid.UUID | None = None,
-    resource_type: str | None = None,
-    resource_id: uuid.UUID | str | None = None,
-    metadata: dict | None = None,
-    ip_address: str | None = None,
-) -> None:
-    """Record an audit event, swallowing + logging the failure.
-
-    Same shape as the helpers in
-    ``src.identity.interface.rest.routes`` and
-    ``src.ingestion.interface.rest.routes``.
-    """
-    try:
-        AuditService(repository=AuditSqlRepository(db)).record(
-            tenant_id=tenant_id,
-            action=action,
-            actor_user_id=actor_user_id,
-            resource_type=resource_type,
-            resource_id=str(resource_id) if resource_id else None,
-            metadata=metadata or {},
-            ip_address=ip_address,
-        )
-    except AuditRecordingError:
-        pass
-
-
-# ---------------------------------------------------------------------------
-# Schemas (Pydantic)
-# ---------------------------------------------------------------------------
 
 
 class CitationSchema(BaseModel):
@@ -129,21 +45,10 @@ class MessageSchema(BaseModel):
     content: str
     token_count: int
     retrieved_chunk_ids: list[uuid.UUID] = Field(default_factory=list)
-    # Resolved sources for `retrieved_chunk_ids`, in the same order (so the
-    # answer's [n] markers line up). Chunks of deleted documents are omitted.
+    # The sources of `retrieved_chunk_ids`, in the same order. A chunk that no longer
+    # exists is left out.
     citations: list[CitationSchema] = Field(default_factory=list)
     model_name: str | None = None
-    # **F5 Part 4 — Agent Trace wiring.** When
-    # the assistant message is the result of a
-    # V6 agent execution, this id is the agent
-    # run the frontend's ``<AgentTrace />``
-    # reads. ``None`` (the V3 default) means
-    # "no agent run; do not render the trace."
-    # The column is intentionally nullable so
-    # the schema is forward-compatible with the
-    # V4 work that will populate it without
-    # requiring a migration today.
-    agent_run_id: uuid.UUID | None = None
     created_at: str
 
 
@@ -170,11 +75,6 @@ class ConversationListResponse(BaseModel):
     total: int
     limit: int
     offset: int
-
-
-# ---------------------------------------------------------------------------
-# Mapping helpers
-# ---------------------------------------------------------------------------
 
 
 def _conv_to_schema(c: Conversation) -> ConversationSchema:
@@ -235,20 +135,8 @@ def _msg_to_schema(
         retrieved_chunk_ids=list(m.retrieved_chunk_ids),
         citations=[cites[c] for c in m.retrieved_chunk_ids if c in cites],
         model_name=m.model_name,
-        # F5 P4: the V4 model will add
-        # ``agent_run_id``; today the entity
-        # doesn't carry it, so we default to
-        # ``None``. The frontend's ``Message``
-        # type already has the field so the
-        # wire shape is stable.
-        agent_run_id=getattr(m, "agent_run_id", None),
         created_at=m.created_at.isoformat(),
     )
-
-
-# ---------------------------------------------------------------------------
-# Routes
-# ---------------------------------------------------------------------------
 
 
 @router.post(
@@ -264,10 +152,8 @@ def create_conversation(
     db: Session = Depends(get_db),
 ) -> ConversationSchema:
     """
-    Start a new conversation. The title is supplied by the client
-    (the front-end typically auto-generates it from the first
-    message; the V3 service can also rewrite it server-side after
-    the first assistant turn).
+    Start a conversation. Questions are then sent over the WebSocket
+    `/ws/conversations/{conversation_id}`.
     """
     user, tenant = user_tenant
     repo = ConversationRepository(db)
@@ -278,10 +164,7 @@ def create_conversation(
     )
     persisted = repo.create(conversation)
     db.commit()
-    # V4 Phase 30 — conversation creation is a
-    # privileged action; the audit row records the
-    # owner + the new conversation id.
-    _safe_audit(
+    record_audit(
         db,
         tenant_id=tenant.id,
         action=AuditAction.CONVERSATION_CREATED,
@@ -289,7 +172,7 @@ def create_conversation(
         resource_type="conversation",
         resource_id=persisted.id,
         metadata={"title": persisted.title or ""},
-        ip_address=_client_ip(request),
+        ip_address=request.client.host if request.client else None,
     )
     db.commit()
     return _conv_to_schema(persisted)
@@ -306,12 +189,7 @@ def list_conversations(
     user_tenant: tuple[Any, Any] = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> ConversationListResponse:
-    """
-    List the authenticated user's conversations, newest
-    ``updated_at`` first. Tenant scope is enforced via
-    ``get_current_user`` (which returns the user's tenant), and the
-    repository is also tenant-scoped.
-    """
+    """List your own conversations, the most recently used first."""
     user, tenant = user_tenant
     repo = ConversationRepository(db)
     items = repo.list(
@@ -345,8 +223,6 @@ def get_conversation(
     msg_repo = ConversationMessageRepository(db)
     conversation = conv_repo.get_by_id(conversation_id, tenant_id=tenant.id)
     if conversation is None or conversation.user_id != user.id:
-        # 404, not 403: don't leak the existence of conversations
-        # the user doesn't own.
         raise NotFoundException(
             message="Conversation not found.",
             code=404,
@@ -357,11 +233,7 @@ def get_conversation(
         tenant_id=tenant.id,
         limit=200,
     )
-    # V4 Phase 30 — fetching a conversation is a
-    # privileged read. The audit row records the
-    # actor + the conversation id. The message
-    # content is *never* written to the audit log.
-    _safe_audit(
+    record_audit(
         db,
         tenant_id=tenant.id,
         action=AuditAction.CONVERSATION_ACCESSED,
@@ -369,7 +241,7 @@ def get_conversation(
         resource_type="conversation",
         resource_id=conversation_id,
         metadata={"message_count": len(messages)},
-        ip_address=_client_ip(request),
+        ip_address=request.client.host if request.client else None,
     )
     db.commit()
     citations = _load_citations(db, tenant.id, messages)
@@ -436,59 +308,21 @@ def delete_conversation(
             data={"conversation_id": str(conversation_id)},
         )
     repo.delete(conversation_id, tenant_id=tenant.id)
-    # V4 Phase 30 — conversation deletion is the
-    # highest-trust action in the conversation
-    # context; the audit row is the only post-hoc
-    # evidence the operator has.
-    _safe_audit(
+    record_audit(
         db,
         tenant_id=tenant.id,
         action=AuditAction.CONVERSATION_DELETED,
         actor_user_id=user.id,
         resource_type="conversation",
         resource_id=conversation_id,
-        ip_address=_client_ip(request),
+        ip_address=request.client.host if request.client else None,
     )
     db.commit()
     return None
 
 
-# ---------------------------------------------------------------------------
-# PATCH /conversations/{id}  —  rename (F5 Part 2)
-# ---------------------------------------------------------------------------
-#
-# The V3 domain entity already had a ``rename(new_title)`` mutator
-# (see ``src/conversation/domain/entities.py``) but the REST surface
-# never exposed it. F5 Part 2 wires it so the F4 chat history
-# can do an inline rename.
-#
-# **Why PATCH.** Rename is a partial update; the conversation
-# carries many fields (id, tenant, user, summary, timestamps)
-# that the client should NOT have to echo back. ``title`` is the
-# only field the user is allowed to set. A PUT that requires the
-# whole shape would push that noise to the client.
-#
-# **Response shape.** The updated conversation, with the
-# new ``title`` + the bumped ``updated_at`` — the client can
-# patch the conversation list cache in one round-trip without
-# a follow-up refetch.
-#
-# **Authorization.** Same as the other conversation routes:
-# load by id, check tenant + user. 404 (not 403) for
-# "not found OR not yours" to avoid leaking existence.
-#
-# **Audit.** CONVERSATION_RENAMED records the previous title in
-# ``metadata`` so an operator can see the rename history without
-# joining the entity table.
-
-
 class UpdateConversationRequest(BaseModel):
-    """Body for ``PATCH /conversations/{id}``.
-
-    Currently only ``title`` is mutable. New mutable fields
-    can be added here without breaking older clients
-    (extras are ignored on the server side).
-    """
+    """Body for `PATCH /conversations/{conversation_id}`: only the title can change."""
 
     title: str = Field(min_length=1, max_length=512)
 
@@ -497,7 +331,7 @@ class UpdateConversationRequest(BaseModel):
     "/{conversation_id}",
     response_model=ConversationSchema,
     status_code=status.HTTP_200_OK,
-    summary="Update a conversation (rename). Only ``title`` is mutable in V3.",
+    summary="Rename a conversation",
     responses={
         200: {"description": "Conversation renamed; updated record returned"},
         404: {"description": "Conversation not found in this tenant"},
@@ -511,12 +345,7 @@ def update_conversation(
     user_tenant: tuple[Any, Any] = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> ConversationSchema:
-    """
-    Rename a conversation. The entity validates the new title
-    (non-empty, length-bounded); the route persists via the
-    repository's generic ``update`` so the write is tenant-
-    scoped.
-    """
+    """Change the title of a conversation."""
     user, tenant = user_tenant
     repo = ConversationRepository(db)
     conversation = repo.get_by_id(conversation_id, tenant_id=tenant.id)
@@ -527,41 +356,22 @@ def update_conversation(
             data={"conversation_id": str(conversation_id)},
         )
     previous_title = conversation.title
-    # ``Conversation.rename`` performs the title
-    # validation + sets ``updated_at``. We don't
-    # catch ValidationException here because an
-    # empty title is supposed to surface as 422
-    # to the client (the spec's rename validation
-    # rule), and the entity raises the right
-    # exception already.
     conversation.rename(payload.title)
     persisted = repo.update(conversation)
     db.commit()
-    _safe_audit(
+    record_audit(
         db,
         tenant_id=tenant.id,
         action=AuditAction.CONVERSATION_RENAMED,
         actor_user_id=user.id,
         resource_type="conversation",
         resource_id=persisted.id,
-        # The previous title is the most useful
-        # piece of context for a security review.
-        # We deliberately do NOT log the new
-        # title — the audit log is append-only and
-        # the entity table is the source of truth
-        # for "what is the current title".
+        # The old title would otherwise be lost; the new one is in the table.
         metadata={"previous_title": previous_title},
-        ip_address=_client_ip(request),
+        ip_address=request.client.host if request.client else None,
     )
     db.commit()
     return _conv_to_schema(persisted)
 
 
-# Re-export the dependency so module-level tooling (e.g. test
-# fixtures) can override it without reaching into ``platform``.
 __all__ = ["router", "get_db"]
-
-# A linter hint — the duplicated import is intentional: ``get_db``
-# is the FastAPI dependency, and we want callers to be able to
-# override it via ``app.dependency_overrides[get_db]``.
-_ = _get_db

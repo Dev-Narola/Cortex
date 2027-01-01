@@ -1,186 +1,147 @@
-"""
-MCP Message Router — dispatches JSON-RPC method calls to application services.
+"""The MCP server: JSON-RPC 2.0 methods over Streamable HTTP.
 
-This is the core routing layer that maps MCP method names to the
-appropriate handler in the Cortex MCP application layer.
+Stateless on purpose: every request carries its credentials, so there is no
+session to store, expire or steal.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from typing import Any
 
+from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
-from src.mcp.application.cancellation import CancellationManager
-from src.mcp.application.handshake import MCPHandshakeService
-from src.mcp.application.prompt_registry import PromptRegistry
-from src.mcp.application.protocol import (
-    INTERNAL_ERROR,
-    INVALID_PARAMS,
-    INVALID_REQUEST,
-    METHOD_NOT_FOUND,
-    PARSE_ERROR,
-    MCPRequest,
-    MCPResponse,
-)
-from src.mcp.application.resource_providers import MCPResourceDispatcher
-from src.mcp.application.resource_registry import ResourceRegistry
-from src.mcp.application.session import MCPSessionService
-from src.mcp.application.tool_executor import ToolExecutionEngine
-from src.mcp.application.tool_registry import MCPToolRegistry
-from src.mcp.domain.exceptions import (
-    MCPAuthenticationError,
-    MCPException,
-    MCPSessionExpired,
-    ResourceAccessDenied,
-    ToolExecutionDenied,
-)
+from src.mcp.application.authentication import Caller
+from src.mcp.application.prompts import PROMPTS, list_prompts, render_prompt
+from src.mcp.application.resources import RESOURCE_TEMPLATES, RESOURCES, read_resource
+from src.mcp.application.tools import TOOLS, call_tool, list_tools
 from src.shared.exceptions import BaseAppException
 
 logger = logging.getLogger(__name__)
 
+# Newest first. A client asking for another version gets the newest and decides.
+PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
+
+PARSE_ERROR = -32700
+INVALID_REQUEST = -32600
+METHOD_NOT_FOUND = -32601
+INVALID_PARAMS = -32602
+INTERNAL_ERROR = -32603
+RESOURCE_NOT_FOUND = -32002
+
+
+class _RpcError(Exception):
+    def __init__(self, code: int, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
 
 class MCPMessageRouter:
-    """Routes JSON-RPC messages to the correct MCP handler method."""
-
-    def __init__(
-        self,
-        db: Session,
-        *,
-        tenant_id: Any | None = None,
-        user_id: Any | None = None,
-        user_role: str = "member",
-    ) -> None:
+    def __init__(self, db: Session, caller: Caller) -> None:
         self._db = db
-        self._tenant_id = tenant_id
-        self._user_id = user_id
-        self._user_role = user_role
+        self._caller = caller
 
-        self._handshake = MCPHandshakeService(db)
-        self._session_service = MCPSessionService(db)
-        self._tool_registry = MCPToolRegistry()
-        self._tool_executor = ToolExecutionEngine(db, tool_registry=self._tool_registry)
-        self._resource_registry = ResourceRegistry()
-        self._resource_dispatcher = MCPResourceDispatcher(db)
-        self._prompt_registry = PromptRegistry()
-        self._cancellation = CancellationManager()
-
-    async def handle_raw_message(self, raw: str) -> str:
-        """Parse a raw JSON string, route, and return the response JSON."""
+    async def handle(self, raw: bytes) -> dict[str, Any] | None:
+        """Answer one message; ``None`` for a notification, which gets no reply."""
         try:
-            data = json.loads(raw)
-        except json.JSONDecodeError:
-            return MCPResponse.fail(None, PARSE_ERROR, "Parse error: invalid JSON").model_dump_json()
+            message = json.loads(raw)
+        except ValueError:
+            return _error(None, PARSE_ERROR, "Parse error: invalid JSON")
+        if not isinstance(message, dict) or not isinstance(message.get("method"), str):
+            return _error(None, INVALID_REQUEST, "Invalid request")
+        if message.get("id") is None:
+            return None  # nothing here acts on a notification
 
-        if not isinstance(data, dict) or "method" not in data:
-            return MCPResponse.fail(
-                data.get("id") if isinstance(data, dict) else None,
-                INVALID_REQUEST,
-                "Invalid request: missing 'method' field",
-            ).model_dump_json()
-
+        request_id = message["id"]
+        params = message.get("params") or {}
+        if not isinstance(params, dict):
+            return _error(request_id, INVALID_PARAMS, "params must be an object")
         try:
-            request = MCPRequest.model_validate(data)
+            result = await self._dispatch(message["method"], params)
+        except _RpcError as exc:
+            return _error(request_id, exc.code, exc.message)
         except Exception:
-            return MCPResponse.fail(
-                data.get("id"), INVALID_REQUEST, "Invalid JSON-RPC 2.0 request"
-            ).model_dump_json()
+            logger.exception("MCP method %s failed", message["method"])
+            return _error(request_id, INTERNAL_ERROR, "Internal error")
+        return {"jsonrpc": "2.0", "id": request_id, "result": result}
 
-        response = await self._dispatch(request)
-        if request.is_notification():
-            return ""
-        return response.model_dump_json()
+    async def _dispatch(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        match method:
+            case "initialize":
+                asked = params.get("protocolVersion")
+                return {
+                    "protocolVersion": asked if asked in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0],
+                    "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
+                    "serverInfo": {"name": "Cortex", "version": "1.0.0"},
+                }
+            case "ping":
+                return {}
+            case "tools/list":
+                return {"tools": list_tools(self._caller.role)}
+            case "tools/call":
+                return await self._call_tool(params)
+            case "resources/list":
+                return {"resources": RESOURCES}
+            case "resources/templates/list":
+                return {"resourceTemplates": RESOURCE_TEMPLATES}
+            case "resources/read":
+                try:
+                    content = await asyncio.to_thread(
+                        read_resource, self._db, self._caller, str(params.get("uri"))
+                    )
+                except BaseAppException as exc:
+                    raise _RpcError(RESOURCE_NOT_FOUND, exc.message) from exc
+                return {"contents": [content]}
+            case "prompts/list":
+                return {"prompts": list_prompts()}
+            case "prompts/get":
+                name, arguments = params.get("name"), params.get("arguments") or {}
+                if name not in PROMPTS:
+                    raise _RpcError(INVALID_PARAMS, f"Unknown prompt: {name}")
+                if not isinstance(arguments, dict):
+                    raise _RpcError(INVALID_PARAMS, "arguments must be an object")
+                try:
+                    return render_prompt(name, arguments)
+                except KeyError as exc:
+                    raise _RpcError(INVALID_PARAMS, f"Missing argument: {exc.args[0]}") from exc
+        raise _RpcError(METHOD_NOT_FOUND, f"Method not found: {method}")
 
-    async def _dispatch(self, request: MCPRequest) -> MCPResponse:
-        """Route a parsed MCPRequest to the appropriate handler."""
-        method = request.method
-        params = request.params or {}
-
+    async def _call_tool(self, params: dict[str, Any]) -> dict[str, Any]:
+        name, arguments = params.get("name"), params.get("arguments") or {}
+        # A tool the role can't use looks the same as one that doesn't exist.
+        if name not in TOOLS or self._caller.role not in TOOLS[name].roles:
+            raise _RpcError(INVALID_PARAMS, f"Unknown tool: {name}")
+        if not isinstance(arguments, dict):
+            raise _RpcError(INVALID_PARAMS, "arguments must be an object")
         try:
-            handler = self._resolve_handler(method)
-            result = await handler(params)
-            return MCPResponse.success(request.id, result)
-        except (MCPAuthenticationError, MCPSessionExpired) as exc:
-            return MCPResponse.fail(request.id, -32001, exc.message, getattr(exc, "data", None))
-        except (ToolExecutionDenied, ResourceAccessDenied) as exc:
-            return MCPResponse.fail(request.id, -32003, exc.message, getattr(exc, "data", None))
-        except MCPException as exc:
-            return MCPResponse.fail(request.id, INVALID_PARAMS, exc.message, getattr(exc, "data", None))
+            result = await call_tool(self._db, self._caller, name, arguments)
+        # Errors the model can act on (bad argument, not found, over a limit)
+        # belong in the result, not in a protocol error.
         except BaseAppException as exc:
-            return MCPResponse.fail(request.id, INTERNAL_ERROR, exc.message, getattr(exc, "data", None))
-        except Exception as exc:
-            logger.exception("mcp.unhandled_error method=%s", method)
-            return MCPResponse.fail(request.id, INTERNAL_ERROR, f"Internal error: {exc}")
-
-    def _resolve_handler(self, method: str):
-        """Return the async handler callable for a JSON-RPC method name."""
-        handlers = {
-            "initialize": self._handle_initialize,
-            "ping": self._handle_ping,
-            "tools/list": self._handle_tools_list,
-            "tools/call": self._handle_tools_call,
-            "resources/list": self._handle_resources_list,
-            "resources/read": self._handle_resources_read,
-            "prompts/list": self._handle_prompts_list,
-            "prompts/get": self._handle_prompts_get,
-            "notifications/cancelled": self._handle_cancelled,
+            return _tool_error(exc.message)
+        except HTTPException as exc:
+            detail: dict[str, Any] = exc.detail if isinstance(exc.detail, dict) else {}
+            return _tool_error(str(detail.get("message", exc.detail)))
+        except Exception:
+            # Such as the model provider being down. The text may hold secrets.
+            logger.exception("MCP tool %s failed", name)
+            return _tool_error("The tool failed. Try again later.")
+        return {
+            "content": [{"type": "text", "text": json.dumps(result, default=str)}],
+            "structuredContent": result,
         }
-        handler = handlers.get(method)
-        if handler is None:
-            raise MCPException(message=f"Method not found: {method}", code=METHOD_NOT_FOUND)
-        return handler
-
-    async def _handle_initialize(self, params: dict[str, Any]) -> dict[str, Any]:
-        protocol_version = params.get("protocolVersion", "1.0.0")
-        client_info = params.get("clientInfo", {})
-        return await self._handshake.initialize(
-            tenant_id=self._tenant_id,
-            protocol_version=protocol_version,
-            client_name=client_info.get("name", "unknown"),
-            client_version=client_info.get("version", "1.0.0"),
-            capabilities=params.get("capabilities"),
-        )
-
-    async def _handle_ping(self, params: dict[str, Any]) -> dict[str, Any]:
-        return {}
-
-    async def _handle_tools_list(self, params: dict[str, Any]) -> dict[str, Any]:
-        return {"tools": self._tool_registry.list_tools(self._user_role)}
-
-    async def _handle_tools_call(self, params: dict[str, Any]) -> dict[str, Any]:
-        tool_name = params.get("name", "")
-        arguments = params.get("arguments", {})
-        return await self._tool_executor.execute_tool(
-            tenant_id=self._tenant_id,
-            user_id=self._user_id,
-            user_role=self._user_role,
-            tool_name=tool_name,
-            arguments=arguments,
-        )
-
-    async def _handle_resources_list(self, params: dict[str, Any]) -> dict[str, Any]:
-        return {"resources": self._resource_registry.list_resources()}
-
-    async def _handle_resources_read(self, params: dict[str, Any]) -> dict[str, Any]:
-        uri = params.get("uri", "")
-        content = self._resource_dispatcher.read_resource(self._tenant_id, uri)
-        return {"contents": [content]}
-
-    async def _handle_prompts_list(self, params: dict[str, Any]) -> dict[str, Any]:
-        return {"prompts": self._prompt_registry.list_prompts()}
-
-    async def _handle_prompts_get(self, params: dict[str, Any]) -> dict[str, Any]:
-        name = params.get("name", "")
-        arguments = params.get("arguments", {})
-        return self._prompt_registry.render(name, arguments)
-
-    async def _handle_cancelled(self, params: dict[str, Any]) -> dict[str, Any]:
-        request_id = str(params.get("requestId", ""))
-        reason = params.get("reason", "Client cancelled")
-        self._cancellation.cancel_task(request_id, reason)
-        return {}
 
 
-__all__ = ["MCPMessageRouter"]
+def _tool_error(message: str) -> dict[str, Any]:
+    return {"content": [{"type": "text", "text": message}], "isError": True}
+
+
+def _error(request_id: Any, code: int, message: str) -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": message}}
+
+
+__all__ = ["MCPMessageRouter", "PROTOCOL_VERSIONS"]

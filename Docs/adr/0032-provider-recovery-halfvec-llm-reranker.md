@@ -1,48 +1,30 @@
-# ADR-0032: Recovering from retired NIM models — halfvec(2048) embeddings and an LLM reranker
+# ADR 0032: New embedding model, half-size vectors, ranking by a model
 
-**Status:** Accepted
-**Date:** 2026-10-18
+- Status: accepted
+- Date: 2026-10-18, corrected 2026-12-30. Includes the former ADRs 0014 (embedding provider) and 0018 (reranking)
 
 ## Context
 
-On 2026-10-18 production could not ingest, search, or chat:
+On 2026-10-18 production could not index, search or chat. NVIDIA had switched off the embedding model `nvidia/nv-embedqa-e5-v5` on 2026-08-25. The OpenAI account had no credit. No ranking model was available for our account any more.
 
-- `nvidia/nv-embedqa-e5-v5` (the embedding model behind every stored vector)
-  was retired by NVIDIA on 2026-08-25 (HTTP 410).
-- The OpenAI key is valid but has no credits (`insufficient_quota`), and
-  `LLM_PROVIDER=openai` in production.
-- Every hosted NIM reranker we tried is retired or unavailable to the account,
-  so the "real cross-encoder later" plan in ADR-0018 has no provider.
+A vector only makes sense together with the model that made it. Without that model, a new question cannot be compared with old vectors. All stored vectors were useless.
 
-Probing the account (status codes only) left exactly one embedding model,
-`nvidia/nemotron-3-embed-1b`, which only emits **2048** dimensions, and one chat
-model, `openai/gpt-oss-20b`, which streams and reports token usage.
+One free embedding model was left, `nvidia/nemotron-3-embed-1b`. It gives vectors with 2,048 numbers. The normal `vector` type of `pgvector` can be indexed only up to 2,000.
 
 ## Decision
 
-1. **Embeddings:** `nvidia/nemotron-3-embed-1b`, stored as
-   `document_chunks.embedding halfvec(2048)` with an HNSW `halfvec_cosine_ops`
-   index. pgvector caps HNSW on `vector` at 2000 dims; `halfvec` allows 4000 and
-   halves storage. Old vectors are cleared by the migration (they're
-   meaningless without their model) and re-embedded via `scripts/reembed.py`.
-   One factory (`build_embedding_provider`) serves both passages and queries.
-   A dimension mismatch is a startup error, and a wrong-length vector is a
-   permanent error. Vectors are never silently sliced.
-2. **Chat / KG / agents:** `LLM_PROVIDER=nvidia`, `NVIDIA_MODEL=openai/gpt-oss-20b`.
-3. **Reranking:** `LLMReranker` sends one temperature-0 call per search that
-   scores the top fused candidates 0–10 as JSON. On any failure, results keep
-   the fused order and `_rerank_succeeded=false` flags them. Its tokens are
-   recorded as a `completion` usage event with `operation=rerank`.
+**1. Vectors are stored as `halfvec(2048)`.** This type uses 16 bits for a number instead of 32. It can be indexed up to 4,000 numbers and needs half the space. The numbers are less exact. We accept that; what it changes in the results was not measured.
+
+**2. One function makes the embedding client**, `build_embedding_provider`, for documents and for questions. They can then never use different models. The model is told if a text is a passage or a question, because it was trained that way.
+
+**3. A wrong size stops the app.** `EMBEDDING_DIMENSIONS` must be the same as the column, or the app does not start. Before, long vectors were cut without a word, and search quietly became bad.
+
+**4. The chat model does the ranking.** The two searches see the question and the passage apart. A reranker reads both together, which is more exact but too slow for all chunks. So it gets only the best 10, in one call, cut to 2,000 characters each, and gives each a score from 0 to 10. On an error, or after 15 seconds, the merged order is used.
 
 ## Consequences
 
-- One extra LLM call per search/chat turn (latency + free-tier rate limits).
-  `RERANKER_PROVIDER=identity` turns it off.
-- The free NIM tier retires models with little notice; this happened twice in
-  a quarter. Moving to a new embedding model is a migration plus a re-embed, and
-  the startup dimension check makes a half-done switch fail loudly. OpenAI
-  `text-embedding-3-large` with `dimensions=2048` fits the same column if paid
-  credits are added.
-- The reranker is a second LLM, not a trained cross-encoder; its quality
-  should be measured with the retrieval eval suite (ADR-0028) before claiming
-  gains.
+- To change the embedding model again: a migration that clears the vectors (and changes the column if the size is different), new settings, a deploy, and then `Cortex/scripts/reembed.py`. Vector search finds nothing for a document until it is done; keyword search still works.
+- OpenAI's `text-embedding-3-large` can give 2,048 numbers too, so it fits the same column. The vectors must still be made again.
+- Ranking costs one model call for each search, and waiting time. `RERANKER_PROVIDER=identity` turns it off.
+- A chat model was not trained for ranking. Its gain is not proven yet; [evaluation.md](../evaluation.md) compares search with and without it.
+- A free model can disappear again. The canary notices it within hours ([operations.md](../operations.md)). Last time, nobody noticed for weeks.

@@ -1,21 +1,14 @@
-"""
-Unit tests for the :class:`Agent` domain entity.
-
-These tests exercise the validation rules in
-:meth:`Agent.create` and the lifecycle transitions in
-:meth:`Agent.activate`, :meth:`Agent.deactivate`,
-:meth:`Agent.archive`. The test database is not
-required for the entity layer — everything runs in
-pure Python.
-"""
+"""The validation rules of an agent and its settings."""
 
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
 
 import pytest
 
 from src.agents.domain.entities import Agent, AgentStatus
+from src.agents.domain.exceptions import AgentInactive, InvalidAgentConfiguration
 from src.agents.domain.value_objects import AgentConfiguration
 from src.shared.exceptions import ValidationException
 
@@ -72,41 +65,13 @@ def test_create_rejects_non_uuid_tenant_id():
         )
 
 
-def test_lifecycle_transitions(uuid4):
-    agent = Agent.create(
-        tenant_id=uuid4,
-        name="x",
-        system_prompt="x",
-        model="m",
-    )
-    assert agent.status is AgentStatus.ACTIVE
-
-    paused = agent.deactivate()
-    assert paused.status is AgentStatus.INACTIVE
-
-    active = paused.activate()
-    assert active.status is AgentStatus.ACTIVE
-
-    archived = active.archive()
-    assert archived.status is AgentStatus.ARCHIVED
-    assert archived.status.is_terminal
-
-
-def test_archived_agent_cannot_be_reactivated(uuid4):
-    agent = Agent.create(
-        tenant_id=uuid4, name="x", system_prompt="x", model="m"
-    ).archive()
-    with pytest.raises(ValidationException):
-        agent.activate()
-
-
 def test_archived_agent_cannot_execute(uuid4):
-    agent = Agent.create(
-        tenant_id=uuid4, name="x", system_prompt="x", model="m"
-    ).archive()
-    with pytest.raises(Exception) as exc_info:
+    agent = replace(
+        Agent.create(tenant_id=uuid4, name="x", system_prompt="x", model="m"),
+        status=AgentStatus.ARCHIVED,
+    )
+    with pytest.raises(AgentInactive) as exc_info:
         agent.ensure_runnable()
-    # ``AgentInactive`` is the domain exception
     assert exc_info.value.code == 409
 
 
@@ -138,22 +103,12 @@ def test_serialization_round_trip(uuid4):
 
 
 def test_config_value_object_validates_constraints():
-    with pytest.raises(Exception):
+    with pytest.raises(InvalidAgentConfiguration):
         AgentConfiguration(max_iterations=0)
-    with pytest.raises(Exception):
+    with pytest.raises(InvalidAgentConfiguration):
         AgentConfiguration(temperature=2.5)
-    with pytest.raises(Exception):
+    with pytest.raises(InvalidAgentConfiguration):
         AgentConfiguration(max_tokens=0)
-
-
-def test_config_permits_tool_logic():
-    # None = all tools allowed
-    cfg = AgentConfiguration(allowed_tools=None)
-    assert cfg.permits_tool("search")
-    # Explicit allow-list
-    cfg2 = AgentConfiguration(allowed_tools=frozenset({"search"}))
-    assert cfg2.permits_tool("search")
-    assert not cfg2.permits_tool("calculator")
 
 
 @pytest.fixture

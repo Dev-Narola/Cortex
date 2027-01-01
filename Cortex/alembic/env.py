@@ -32,6 +32,7 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
+import src.models  # noqa: E402, F401
 from src.core.database import Base  # noqa: E402
 
 target_metadata = Base.metadata

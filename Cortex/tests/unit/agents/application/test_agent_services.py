@@ -17,8 +17,6 @@ of the service.
 
 from __future__ import annotations
 
-import uuid
-
 import pytest
 
 from src.agents.application.services import (
@@ -31,7 +29,7 @@ from src.agents.application.services import (
     UpdateAgentInput,
     UpdateAgentService,
 )
-from src.agents.domain.entities import Agent, AgentStatus
+from src.agents.domain.entities import AgentStatus
 from src.agents.domain.exceptions import AgentNotFound
 from src.shared.exceptions import ConflictException, ValidationException
 

@@ -85,8 +85,26 @@ def test_login_attempts_are_capped(limited, monkeypatch):
     _register_and_get_token(limited)
     monkeypatch.setattr(settings, "LOGIN_ATTEMPTS_PER_MINUTE", 2)
     body = {"tenant_slug": "me", "email": "me@x.com", "password": "wrong-password"}
-    codes = [limited.post("/api/v1/auth/login", json=body).status_code for _ in range(3)]
+    codes = [
+        limited.post("/api/v1/auth/login", json={**body, "tenant_slug": slug}).status_code
+        for slug in ("me", "invented-1", "invented-2")
+    ]
     assert codes == [401, 401, 429]
+
+
+def test_one_address_cannot_lock_an_account_but_many_cannot_share_the_guessing(limited, monkeypatch):
+    _register_and_get_token(limited)
+    monkeypatch.setattr(settings, "LOGIN_ATTEMPTS_PER_MINUTE", 2)
+    addresses = iter(f"10.0.0.{n}" for n in range(99))
+    monkeypatch.setattr("src.identity.interface.rest.routes._client_ip", lambda _: next(addresses))
+
+    def sign_in(password):
+        body = {"email": "me@x.com", "password": password}
+        return limited.post("/api/v1/auth/login", json=body).status_code
+
+    assert [sign_in("wrong-password") for _ in range(3)] == [401, 401, 401]
+    assert sign_in("ValidPassword123!") == 200
+    assert 429 in [sign_in("wrong-password") for _ in range(8)]
 
 
 def test_fails_open_when_redis_is_down(client, monkeypatch):  # noqa: F811

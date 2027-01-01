@@ -1,51 +1,25 @@
-"""
-REST API for the retrieval bounded context.
-
-Endpoints:
-
-* ``POST /search``              — hybrid (vector + keyword) search
-* ``POST /search/debug``        — same, but returns the per-stage
-                                  scores (vector / keyword / fusion
-                                  / rerank) so engineers can see why
-                                  each result was selected
-* ``GET  /search/health``       — cheap "is retrieval wired up" probe
-
-All endpoints enforce tenant isolation. Authentication is via the
-standard JWT bearer dependency (``get_current_user``); API-key auth
-is supported for programmatic callers through ``require_api_key``.
-"""
+"""REST API of the search. It needs a login token; API keys search through MCP."""
 
 from __future__ import annotations
 
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.core.dependencies import get_async_db, get_current_user
-from src.retrieval.application.query.reciprocal_rank_fusion import ReciprocalRankFusion
-from src.retrieval.application.query.query_embedding import QueryEmbeddingService
-from src.retrieval.application.query.rerank_service import RerankerService
-from src.retrieval.application.search_service import HybridSearchService
+from src.core.config import settings
+from src.core.dependencies import get_current_user, require_admin
+from src.retrieval.application.query.hybrid_search import HybridSearchService
+from src.retrieval.dependencies import get_hybrid_search_service
 from src.retrieval.domain.entities import SearchResult
-from src.retrieval.infrastructure.query.full_text_search_repository import FullTextSearchRepository
-from src.retrieval.infrastructure.reranker import IdentityReranker
-from src.retrieval.infrastructure.query.vector_search_repository import VectorSearchRepository
-from src.retrieval.interface.dependencies import get_hybrid_search_service
 
 router = APIRouter(prefix="/search", tags=["search"])
 
 
-# ---------------------------------------------------------------------------
-# Schemas
-# ---------------------------------------------------------------------------
-
-
 class SearchRequest(BaseModel):
     query: str = Field(min_length=1, max_length=2048)
-    limit: int = Field(default=5, ge=1, le=50)
+    limit: int = Field(default=settings.FINAL_TOP_K, ge=1, le=settings.FUSION_TOP_K)
 
 
 class SearchResultSchema(BaseModel):
@@ -59,7 +33,7 @@ class SearchResultSchema(BaseModel):
 
 
 class SearchResultDebugSchema(SearchResultSchema):
-    """Adds per-stage scores for debugging."""
+    """A result with the score of each search step."""
 
     vector_score: float = 0.0
     keyword_score: float = 0.0
@@ -81,37 +55,28 @@ class SearchDebugResponse(BaseModel):
     rerank_succeeded: bool
 
 
-# ---------------------------------------------------------------------------
-# Mapping
-# ---------------------------------------------------------------------------
-
-
-def _to_schema(r: SearchResult, *, debug: bool) -> SearchResultSchema:
-    base = SearchResultSchema(
+def _to_schema(r: SearchResult) -> SearchResultSchema:
+    return SearchResultSchema(
         chunk_id=r.chunk_id,
         document_id=r.document_id,
         content=r.content,
-        score=r.score,
+        # The score that produced this order; the fused score when reranking failed.
+        score=r.rerank_score or r.score,
         document_title=r.document_title,
         chunk_index=r.chunk_index,
         metadata=r.metadata or {},
     )
-    if not debug:
-        return base
-    rerank_succeeded = bool((r.metadata or {}).get("_rerank_succeeded", True))
+
+
+def _to_debug_schema(r: SearchResult) -> SearchResultDebugSchema:
     return SearchResultDebugSchema(
-        **base.model_dump(),
+        **_to_schema(r).model_dump(),
         vector_score=r.vector_score,
         keyword_score=r.keyword_score,
         fusion_score=r.fusion_score,
         rerank_score=r.rerank_score,
-        rerank_succeeded=rerank_succeeded,
+        rerank_succeeded=bool((r.metadata or {}).get("_rerank_succeeded", True)),
     )
-
-
-# ---------------------------------------------------------------------------
-# Routes
-# ---------------------------------------------------------------------------
 
 
 @router.post(
@@ -125,20 +90,16 @@ async def search(
     search_service: HybridSearchService = Depends(get_hybrid_search_service),
 ) -> SearchResponse:
     """
-    Run a hybrid search for the current tenant.
+    Search the workspace's documents by meaning and by keywords.
 
-    Combines pgvector cosine similarity and Postgres full-text
-    search, fuses them with RRF, and (if configured) reranks the
-    top candidates. See ``src/retrieval/application/search_service.py``
-    for the full pipeline.
+    The best passages come first.
     """
     _, tenant = user_tenant
     results = await search_service.search(
-        tenant_id=tenant.id,
-        query=payload.query,
+        tenant_id=tenant.id, query=payload.query, limit=payload.limit
     )
     return SearchResponse(
-        results=[_to_schema(r, debug=False) for r in results[: payload.limit]],
+        results=[_to_schema(r) for r in results],
         query=payload.query,
         tenant_id=tenant.id,
     )
@@ -151,28 +112,25 @@ async def search(
 )
 async def search_debug(
     payload: SearchRequest,
-    user_tenant: tuple[Any, Any] = Depends(get_current_user),
+    user_tenant: tuple[Any, Any] = Depends(require_admin),
     search_service: HybridSearchService = Depends(get_hybrid_search_service),
 ) -> SearchDebugResponse:
     """
-    Debug variant of ``POST /search``.
+    Same as `POST /search`, with the score of each step. Admins only.
 
-    Exposes the per-stage scores so engineers can see *why* each
-    result was selected. Should not be exposed in production to
-    non-admin callers; a real deployment would gate this behind
-    an ``owner`` role check.
+    Use it to see why a passage was found.
     """
     _, tenant = user_tenant
     results = await search_service.search(
         tenant_id=tenant.id,
         query=payload.query,
-        debug=True,
+        limit=payload.limit,
     )
     rerank_succeeded = all(
         bool((r.metadata or {}).get("_rerank_succeeded", True)) for r in results
     )
     return SearchDebugResponse(
-        results=[_to_schema(r, debug=True) for r in results[: payload.limit]],
+        results=[_to_debug_schema(r) for r in results],
         query=payload.query,
         tenant_id=tenant.id,
         rerank_succeeded=rerank_succeeded,
@@ -181,23 +139,8 @@ async def search_debug(
 
 @router.get("/health", summary="Cheap retrieval-system probe")
 async def search_health() -> dict:
-    """Indicates whether the retrieval module is importable. Used by ops."""
+    """Answers when the search API is up. It does not check the database."""
     return {"status": "ok", "module": "retrieval"}
 
 
-# Re-export so test code can override at the app level.
-__all__ = ["router", "get_hybrid_search_service", "get_async_db"]
-
-
-# Quiet type-checker lints about symbols only re-exported for tests.
-_ = (
-    Query,
-    AsyncSession,
-    QueryEmbeddingService,
-    IdentityReranker,
-    ReciprocalRankFusion,
-    RerankerService,
-    VectorSearchRepository,
-    FullTextSearchRepository,
-)
-
+__all__ = ["router"]

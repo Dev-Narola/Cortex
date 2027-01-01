@@ -12,7 +12,7 @@ resetting any in-process state between tests. They cover:
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import datetime
 
 import pytest
 
@@ -42,7 +42,7 @@ def _make_chunk(**overrides) -> Chunk:
         token_count=12,
     )
     kwargs.update(overrides)
-    return Chunk.create(**kwargs)
+    return Chunk(**kwargs)
 
 
 # ---------------------------------------------------------------------------
@@ -164,7 +164,7 @@ def test_chunks_are_not_equal_if_ids_differ():
 def test_chunk_equality_against_other_types():
     c1 = _make_chunk()
     assert c1 != "some_string"
-    assert c1 != None
+    assert c1 is not None
 
 
 def test_chunks_hash_by_id():

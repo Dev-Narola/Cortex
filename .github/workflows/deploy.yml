@@ -1,10 +1,11 @@
 name: Deploy
 
-# Runs after CI succeeds on main, or by hand for a specific ref.
+# Runs after CI succeeds on a push to main, or by hand for a specific ref.
 # The "production" environment lets the repo require a manual approval
 # (Settings -> Environments -> production -> Required reviewers).
 #
-# Repository secrets (Settings -> Secrets and variables -> Actions):
+# Repository secrets (Settings -> Secrets and variables -> Actions). Not
+# environment secrets: the Canary workflow uses them too.
 #   DEPLOY_HOST         your server address
 #   DEPLOY_USER         e.g. ubuntu
 #   DEPLOY_SSH_KEY      private key allowed to SSH to the host (deploy-only key)
@@ -17,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: Commit SHA or ref to deploy
+        description: Commit SHA or ref to deploy (an older one rolls back)
         required: true
         default: origin/main
 
@@ -25,15 +26,22 @@ concurrency:
   group: deploy-production
   cancel-in-progress: false
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   deploy:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    # "push": a fork's pull request from a branch named main also matches "branches".
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     environment: production
+    # Room for a slow image build, the health wait and a rollback: a job that
+    # is cut off in the middle does not roll back.
+    timeout-minutes: 60
     steps:
+      # deploy.sh is taken from main and not from the checkout on the server,
+      # which still has the previous version. It checks the health itself.
       - name: Deploy over SSH
         env:
           REF: ${{ github.event.inputs.ref || github.event.workflow_run.head_sha }}
@@ -45,11 +53,5 @@ jobs:
           install -d -m 700 ~/.ssh
           printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" \
-            "bash /opt/cortex/Cortex/scripts/deploy.sh '$REF'"
-      - name: Smoke test
-        env:
-          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
-        run: |
-          curl -fsS --max-time 15 "http://$DEPLOY_HOST/health"
-          curl -fsS --max-time 15 "http://$DEPLOY_HOST/health/ready"
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 "$DEPLOY_USER@$DEPLOY_HOST" \
+            "cd /opt/cortex && git fetch --quiet origin && git show origin/main:Cortex/scripts/deploy.sh > .git/deploy.sh && bash .git/deploy.sh '$REF'"

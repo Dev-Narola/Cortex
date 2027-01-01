@@ -1,6 +1,4 @@
-"""
-ChunkRepository — persistence-layer operations for the document_chunks table.
-"""
+"""Reads and writes the chunks of a document, always within one tenant."""
 
 from __future__ import annotations
 
@@ -14,16 +12,11 @@ from src.ingestion.infrastructure.models import DocumentChunkModel
 
 
 class ChunkRepository:
-    """
-    Persistence-layer operations for the `document_chunks` table.
-
-    Idempotency strategy: delete-then-insert inside the caller's
-    transaction. This guarantees that a retry always produces
-    exactly one set of chunks — no duplicates, no stale partial sets.
-    """
-
     def __init__(self, session: Session) -> None:
         self._session = session
+
+    def commit(self) -> None:
+        self._session.commit()
 
     def replace_all(
         self,
@@ -32,18 +25,10 @@ class ChunkRepository:
         document_id: uuid.UUID,
         tenant_id: uuid.UUID,
     ) -> int:
-        """
-        Atomically replace all chunks for a document.
+        """Delete all chunks of the document, insert the new ones, return their number.
 
-        Steps (within the caller's transaction):
-            1. DELETE all existing chunks for (document_id, tenant_id).
-            2. INSERT the new chunks.
-
-        This is idempotent: running twice with identical input produces
-        the same final state. Running twice with different input
-        (e.g. after a config change) replaces the old set cleanly.
-
-        Returns the number of new rows inserted.
+        Both happen in the caller's transaction, so a repeated run never leaves
+        duplicates or a mix of old and new chunks.
         """
         self._delete_all(document_id, tenant_id=tenant_id)
 
@@ -58,7 +43,7 @@ class ChunkRepository:
                 "content": chunk.content,
                 "chunk_index": chunk.chunk_index,
                 "token_count": chunk.token_count,
-                "metadata": chunk.metadata,
+                "chunk_metadata": chunk.metadata,
                 "created_at": chunk.created_at,
             }
             for chunk in chunks
@@ -69,7 +54,7 @@ class ChunkRepository:
 
     def _delete_all(self, document_id: uuid.UUID, *, tenant_id: uuid.UUID) -> int:
         from sqlalchemy import CursorResult
-        
+
         stmt = (
             delete(DocumentChunkModel)
             .where(DocumentChunkModel.document_id == document_id)
@@ -87,12 +72,9 @@ class ChunkRepository:
         tenant_id: uuid.UUID,
         limit: int = 100,
     ) -> list[Chunk]:
-        """
-        Fetch chunks for a document that do not yet have an embedding.
-        Returns up to `limit` chunks ordered by chunk_index.
-        """
+        """Return the next chunks without a vector, in document order."""
         from sqlalchemy import select
-        
+
         stmt = (
             select(DocumentChunkModel)
             .where(DocumentChunkModel.document_id == document_id)
@@ -101,7 +83,7 @@ class ChunkRepository:
             .order_by(DocumentChunkModel.chunk_index.asc())
             .limit(limit)
         )
-        
+
         models = self._session.execute(stmt).scalars().all()
         return [
             Chunk(
@@ -124,18 +106,10 @@ class ChunkRepository:
         tenant_id: uuid.UUID,
         updates: list[dict],
     ) -> None:
-        """
-        Batch update chunk embeddings.
-        `updates` is a list of dicts:
-            {
-                "id": uuid.UUID,
-                "embedding": list[float],
-                "embedding_model": str,
-                "embedding_version": str,
-            }
-        """
+        """Each update has the keys ``id``, ``embedding``, ``embedding_model`` and
+        ``embedding_version``."""
         from sqlalchemy import update
-        
+
         for u in updates:
             stmt = (
                 update(DocumentChunkModel)
@@ -150,5 +124,6 @@ class ChunkRepository:
             )
             self._session.execute(stmt)
         self._session.flush()
+
 
 __all__ = ["ChunkRepository"]

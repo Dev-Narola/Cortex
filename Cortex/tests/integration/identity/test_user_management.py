@@ -65,6 +65,19 @@ def test_only_owner_admin_invite_and_only_owner_grants_admin(api):
     assert _invite(api, admin, "z@x.com", "viewer").status_code == 201
 
 
+def test_an_admin_cannot_manage_another_admin(api):
+    owner = _register_and_get_token(api)
+    admin, admin_id = _join(api, owner, "a@x.com", "admin")
+    _, other_id = _join(api, owner, "b@x.com", "admin")
+    for change in ({"role": "viewer"}, {"is_active": False}):
+        assert api.patch(f"/api/v1/users/{other_id}", json=change, headers=_h(admin)).status_code == 403
+    reset = f"/api/v1/users/{other_id}/password-reset"
+    assert api.post(reset, headers=_h(admin)).status_code == 403
+    assert api.post(reset, headers=_h(owner)).status_code in (200, 201)
+    own = api.patch(f"/api/v1/users/{admin_id}", json={"role": "viewer"}, headers=_h(admin))
+    assert own.status_code == 200
+
+
 def test_viewer_can_read_but_not_upload_or_delete(api):
     owner = _register_and_get_token(api)
     viewer, _ = _join(api, owner, "v@x.com", "viewer")
@@ -152,3 +165,11 @@ def test_password_reset_role_rules(api):
     # Other token types are rejected by the redeem endpoint.
     r = api.post("/api/v1/auth/reset-password", json={"token": owner, "password": "Whatever123!"})
     assert r.status_code == 401
+
+
+@pytest.mark.parametrize("path", ["/api/v1/usage/events", "/api/v1/audit-log"])
+def test_cost_and_audit_history_are_for_admins_only(api, path):
+    owner = _register_and_get_token(api)
+    member, _ = _join(api, owner, "m@x.com", "member")
+    assert api.get(path, headers=_h(member)).status_code == 403
+    assert api.get(path, headers=_h(owner)).status_code == 200

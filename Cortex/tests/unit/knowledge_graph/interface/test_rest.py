@@ -6,24 +6,23 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
 
-from src.core.database import Base
-from src.identity.infrastructure.models import TenantModel, UserModel
+from src.core.dependencies import get_db
+from src.identity.infrastructure.models import UserModel
 from src.identity.infrastructure.security import create_access_token
+from src.ingestion.infrastructure.models import DocumentModel
+from src.ingestion.infrastructure.queue import get_arq_queue
 from src.knowledge_graph.domain.entities import GraphEntity, GraphRelationship
-from src.knowledge_graph.domain.value_objects import EntityType, GraphPath, RelationshipType
+from src.knowledge_graph.domain.value_objects import EntityType, RelationshipType
 from src.knowledge_graph.infrastructure.repositories import (
     GraphEntityRepository,
     GraphRelationshipRepository,
 )
 from src.main import app
-
-
-from src.core.dependencies import get_db
 
 
 @pytest.fixture
@@ -55,7 +54,7 @@ def test_get_entities_empty(client, tenant_id):
 
 def test_get_entities_with_data(client, db_session, tenant_id):
     entity_repo = GraphEntityRepository(db_session)
-    e = entity_repo.create(
+    entity_repo.create(
         GraphEntity.create(tenant_id=tenant_id, name="Cortex", entity_type=EntityType.PROJECT)
     )
     db_session.commit()
@@ -133,29 +132,25 @@ def test_get_path(client, db_session, tenant_id):
     assert data["depth"] == 1
 
 
-@patch("src.knowledge_graph.application.extraction.GraphExtractionPipeline.extract_for_document")
-def test_extract_from_document(mock_extract, client, tenant_id):
-    doc_id = uuid.uuid4()
-    mock_extract.return_value = MagicMock(
-        document_id=doc_id,
-        tenant_id=uuid.uuid4(),
-        entities=[],
-        relationships=[],
-        metrics=MagicMock(
-            entities_extracted=3,
-            relationships_extracted=2,
-            as_dict=lambda: {
-                "entities_extracted": 3,
-                "relationships_extracted": 2,
-            },
-        ),
-    )
+def test_extract_queues_a_job_for_an_existing_document(client, db_session, tenant_id, user_id):
+    queue = AsyncMock()
+    app.dependency_overrides[get_arq_queue] = lambda: queue
+    assert client.post(f"/api/v1/graph/extract/{uuid.uuid4()}").status_code == 404
+    queue.enqueue.assert_not_awaited()
 
-    response = client.post(f"/api/v1/graph/extract/{doc_id}")
-    assert response.status_code == 200
-    data = response.json()
-    assert data["entities_count"] == 0  # mocked return had no entities
-    assert "metrics" in data
+    document = DocumentModel(
+        id=uuid.uuid4(), tenant_id=tenant_id, created_by=user_id, title="d", source_type="upload",
+        status="indexed", mime_type="text/plain", storage_uri="s3://bucket/key", created_at=datetime.now(UTC),
+    )
+    db_session.add(document)
+    db_session.commit()
+    response = client.post(f"/api/v1/graph/extract/{document.id}")
+    assert response.status_code == 202, response.json()
+    queue.enqueue.assert_awaited_once()
+
+    db_session.get(UserModel, user_id).role = "member"
+    db_session.commit()
+    assert client.post(f"/api/v1/graph/extract/{document.id}").status_code == 403
 
 
 def _two_related(db_session, tenant_id):

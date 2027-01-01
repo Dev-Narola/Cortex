@@ -13,16 +13,13 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from src.core.database import Base
-from src.identity.infrastructure import models as _identity_models  # noqa: F401
-from src.knowledge_graph.infrastructure import models as _kg_models  # noqa: F401
+from src.graph_retrieval.application.services import GraphRetrievalService
 from src.knowledge_graph.domain.entities import GraphEntity, GraphRelationship
 from src.knowledge_graph.domain.value_objects import EntityType, RelationshipType
 from src.knowledge_graph.infrastructure.repositories import (
     GraphEntityRepository,
     GraphRelationshipRepository,
 )
-from src.graph_retrieval.application.services import GraphRetrievalService
-from src.shared.exceptions import ValidationException
 
 
 @pytest.fixture
@@ -98,73 +95,24 @@ def _seed_entities(db_session, tenant_id):
     return fastapi, cortex, rel
 
 
-class TestGraphRetrievalService:
-    """Tests for the graph-aware retrieval service."""
+def test_finds_entities_by_word_and_names_both_ends_of_a_fact(db_session, tenant_id):
+    _seed_entities(db_session, tenant_id)
+    service = GraphRetrievalService(db_session)
+    # Only FastAPI is in the question; Cortex must still appear by name, not id.
+    facts = service.facts(tenant_id=tenant_id, query="Who relies on FastAPI?")
+    assert facts == ["Cortex USES FastAPI (confidence: 0.95)"]
 
-    def test_retrieve_entities(self, db_session, tenant_id):
-        fastapi, cortex, _ = _seed_entities(db_session, tenant_id)
-        service = GraphRetrievalService(db=db_session)
 
-        entities = service.retrieve_entities(tenant_id=tenant_id, query="FastAPI")
-        names = [e.name for e in entities]
-        assert "FastAPI" in names
+def test_no_match_and_other_tenants_give_no_facts(db_session, tenant_id):
+    _seed_entities(db_session, tenant_id)
+    service = GraphRetrievalService(db_session)
+    assert service.facts(tenant_id=tenant_id, query="") == []
+    assert service.facts(tenant_id=uuid.uuid4(), query="FastAPI") == []
 
-    def test_retrieve_entities_empty_query(self, db_session, tenant_id):
-        _seed_entities(db_session, tenant_id)
-        service = GraphRetrievalService(db=db_session)
 
-        entities = service.retrieve_entities(tenant_id=tenant_id, query="")
-        assert entities == []
-
-    def test_retrieve_entities_invalid_tenant(self, db_session, tenant_id):
-        _seed_entities(db_session, tenant_id)
-        service = GraphRetrievalService(db=db_session)
-
-        with pytest.raises(ValidationException):
-            service.retrieve_entities(tenant_id="not-a-uuid", query="FastAPI")
-
-    def test_retrieve_relationships(self, db_session, tenant_id):
-        fastapi, cortex, rel = _seed_entities(db_session, tenant_id)
-        service = GraphRetrievalService(db=db_session)
-
-        rels = service.retrieve_relationships(
-            tenant_id=tenant_id, entity_ids=[cortex.id, fastapi.id]
-        )
-        assert len(rels) >= 1
-        assert rels[0].relationship_type == RelationshipType.USES
-
-    def test_retrieve_relationships_empty_ids(self, db_session, tenant_id):
-        _seed_entities(db_session, tenant_id)
-        service = GraphRetrievalService(db=db_session)
-
-        rels = service.retrieve_relationships(tenant_id=tenant_id, entity_ids=[])
-        assert rels == []
-
-    @pytest.mark.asyncio
-    async def test_retrieve_hybrid(self, db_session, tenant_id):
-        _seed_entities(db_session, tenant_id)
-        service = GraphRetrievalService(db=db_session)
-
-        result = await service.retrieve(
-            tenant_id=tenant_id, query="Cortex uses FastAPI", limit=5
-        )
-
-        assert "entities" in result
-        assert "relationships" in result
-        assert "context_text" in result
-        assert "graph_facts" in result
-        assert len(result["entities"]) >= 1
-
-    @pytest.mark.asyncio
-    async def test_retrieve_invalid_query(self, db_session, tenant_id):
-        service = GraphRetrievalService(db=db_session)
-
-        with pytest.raises(ValidationException):
-            await service.retrieve(tenant_id=tenant_id, query="   ", limit=5)
-
-    @pytest.mark.asyncio
-    async def test_retrieve_invalid_tenant(self, db_session, tenant_id):
-        service = GraphRetrievalService(db=db_session)
-
-        with pytest.raises(ValidationException):
-            await service.retrieve(tenant_id="bad", query="hello", limit=5)
+def test_a_long_message_does_not_become_hundreds_of_queries(db_session, tenant_id, monkeypatch):
+    service = GraphRetrievalService(db_session)
+    asked = []
+    monkeypatch.setattr(service._search, "search_entities", lambda **kw: asked.append(kw) or [])
+    service.find_entities(tenant_id=tenant_id, query=" ".join(f"word{i}" for i in range(500)))
+    assert len(asked) == 21

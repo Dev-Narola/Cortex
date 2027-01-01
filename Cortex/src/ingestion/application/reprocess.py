@@ -1,26 +1,23 @@
-"""
-ReprocessDocumentService — handle explicit document retries and reprocessing.
-"""
+"""Queue a stored document for processing again."""
 
 from __future__ import annotations
 
+import logging
 import uuid
 
-from fastapi import Depends
-
+from src.core.cache import invalidate_cache
 from src.ingestion.application.services import QueueClient
 from src.ingestion.application.status_transition import DocumentStatusTransitionService
 from src.ingestion.infrastructure.repositories import DocumentRepository
-from src.ingestion.interface.rest.queue import get_arq_queue
-from src.core.database import get_db
+
+logger = logging.getLogger(__name__)
 
 
 class ReprocessDocumentService:
-    """
-    Service to queue an existing document for reprocessing.
+    """Retries failed documents and processes indexed ones again.
 
-    Can be used either to retry a `failed` document or force a re-run
-    of an `indexed` document (e.g. after updating chunking logic).
+    A failed enqueue is only logged: the document stays pending, and the user can
+    retry it.
     """
 
     def __init__(
@@ -36,38 +33,22 @@ class ReprocessDocumentService:
         self._session = session
 
     async def execute_retry(self, document_id: uuid.UUID, *, tenant_id: uuid.UUID) -> None:
-        """
-        Retry a FAILED document.
-        Validates the document is failed and resets its status to pending.
-        """
         self.transition_service.retry(document_id, tenant_id=tenant_id)
         self._commit()
         await self._enqueue(document_id, tenant_id=tenant_id)
 
     async def execute_reprocess(self, document_id: uuid.UUID, *, tenant_id: uuid.UUID) -> None:
-        """
-        Reprocess an INDEXED document.
-        Validates the document is indexed, bumps its version, and resets to pending.
-        """
         self.transition_service.reprocess(document_id, tenant_id=tenant_id)
         self._commit()
         await self._enqueue(document_id, tenant_id=tenant_id)
 
     def _commit(self) -> None:
-        # The worker must see the reset status, so commit before enqueueing.
+        # The worker must see the new status, so commit before the enqueue.
         if self._session is not None:
             self._session.commit()
 
     async def _enqueue(self, document_id: uuid.UUID, *, tenant_id: uuid.UUID) -> None:
-        from src.core.cache import invalidate_cache
-
-        # Invalidate cache since status was reset to PENDING
-        cache_key = f"doc_status:{document_id}"
-        try:
-            await invalidate_cache(cache_key)
-        except Exception:
-            pass
-
+        await invalidate_cache(f"doc_status:{document_id}")
         try:
             await self.queue.enqueue(
                 "ingest_document_task",
@@ -75,19 +56,4 @@ class ReprocessDocumentService:
                 tenant_id=str(tenant_id),
             )
         except Exception as err:
-            import logging
-            logging.getLogger(__name__).warning("Failed to enqueue reprocess task: %s", err)
-
-
-def get_reprocess_document_service(
-    session=Depends(get_db),
-    queue: QueueClient = Depends(get_arq_queue),
-) -> ReprocessDocumentService:
-    repository = DocumentRepository(session)
-    transition_service = DocumentStatusTransitionService(repository)
-    return ReprocessDocumentService(
-        repository=repository,
-        transition_service=transition_service,
-        queue=queue,
-        session=session,
-    )
+            logger.warning("Failed to enqueue reprocess task: %s", err)

@@ -14,17 +14,12 @@ from datetime import UTC, datetime
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from src.core.database import Base
 
 # Import models so ``Base.metadata.create_all`` knows about them.
-from src.identity.infrastructure import models as _identity_models  # noqa: F401
-from src.knowledge_graph.infrastructure import models as _kg_models  # noqa: F401
-
 from src.identity.infrastructure.security import hash_password
-
-from sqlalchemy.pool import StaticPool
-
 
 # A real bcrypt hash of ``"x"`` so the User domain
 # constructor's strict password validation passes when

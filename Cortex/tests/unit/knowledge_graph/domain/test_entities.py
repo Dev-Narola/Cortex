@@ -5,7 +5,6 @@ Unit tests for Knowledge Graph domain entities and value objects.
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
 
 import pytest
 
@@ -85,7 +84,6 @@ def test_graph_path_value_object():
     )
 
     path = GraphPath(nodes=(e1, e2), relationships=(rel,), depth=1)
-    assert not path.is_trivial()
     assert path.depth == 1
     assert len(path.nodes) == 2
     assert len(path.relationships) == 1

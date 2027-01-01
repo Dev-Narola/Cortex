@@ -1,77 +1,66 @@
-from src.ingestion.application.chunking import (
-    ChunkingConfig,
-    FixedSizeChunker,
-    SentenceChunker,
-    StructureAwareChunker,
-)
+from src.ingestion.application.chunking import ChunkingConfig, chunk_text
 
 
-def test_fixed_size_chunker():
-    config = ChunkingConfig(strategy="fixed_size", chunk_size=10, overlap=2)
-    chunker = FixedSizeChunker()
-    
-    # 20 words = roughly 20-30 tokens
-    text = "word " * 20
-    chunks = chunker.chunk(text, config, initial_metadata={"source": "test"})
-    
-    assert len(chunks) > 1
-    # Check that each chunk adheres closely to the chunk_size
-    assert chunks[0]["token_count"] <= 10
-    assert chunks[0]["metadata"]["source"] == "test"
-
-
-def test_fixed_size_chunker_empty():
-    chunker = FixedSizeChunker()
-    config = ChunkingConfig(strategy="fixed_size", chunk_size=10, overlap=2)
-    chunks = chunker.chunk("", config, initial_metadata={})
-    assert len(chunks) == 0
-
-
-def test_sentence_chunker():
-    config = ChunkingConfig(strategy="sentence", chunk_size=15, overlap=0)
-    chunker = SentenceChunker()
-    
-    text = "This is sentence one. This is sentence two! And here is three."
-    chunks = chunker.chunk(text, config, initial_metadata={"source": "test"})
-    
-    assert len(chunks) > 0
-    assert "This is sentence one." in chunks[0]["content"]
-
-
-def test_sentence_chunker_empty():
-    chunker = SentenceChunker()
-    config = ChunkingConfig(strategy="sentence", chunk_size=15, overlap=0)
-    chunks = chunker.chunk("", config, initial_metadata={})
-    assert len(chunks) == 0
-
-
-def test_structure_aware_chunker():
-    config = ChunkingConfig(strategy="structure_aware", chunk_size=50, overlap=0)
-    chunker = StructureAwareChunker()
-    
+def test_chunks_follow_headings_and_carry_their_path():
     text = """# Architecture
-This is a paragraph about architecture.
+Overview.
 
 ## Ingestion Pipeline
 This is about ingestion.
 
 ### Retry Handling
 Retry is important.
-"""
-    chunks = chunker.chunk(text, config, initial_metadata={})
-    
-    assert len(chunks) > 0
-    # The final chunk about Retry Handling should have the full path
-    last_chunk = chunks[-1]
-    assert last_chunk["metadata"]["heading_path"] == [
-        "Architecture", 
-        "Ingestion Pipeline", 
-        "Retry Handling"
+
+## Search
+Hybrid."""
+    chunks = chunk_text(text, ChunkingConfig(chunk_size=50, overlap=0), {"parser": "markdown"})
+    assert [c["metadata"]["heading_path"] for c in chunks] == [
+        ["Architecture"],
+        ["Architecture", "Ingestion Pipeline"],
+        ["Architecture", "Ingestion Pipeline", "Retry Handling"],
+        ["Architecture", "Search"],
     ]
+    assert chunks[0]["metadata"]["parser"] == "markdown"
 
 
-def test_structure_aware_chunker_empty():
-    chunker = StructureAwareChunker()
-    config = ChunkingConfig(strategy="structure", chunk_size=50, overlap=0)
-    chunks = chunker.chunk("", config, initial_metadata={})
-    assert len(chunks) == 0
+def test_a_title_without_text_joins_the_next_section():
+    chunks = chunk_text("# Guide\n\n## Install\nRun it.", ChunkingConfig(), {})
+    assert [c["content"] for c in chunks] == ["# Guide\n\n## Install\nRun it."]
+
+
+def test_a_comment_in_a_code_block_is_not_a_heading():
+    text = "# Setup\n```sh\n# install\nmake\n```\nDone."
+    assert len(chunk_text(text, ChunkingConfig(), {})) == 1
+
+
+def test_one_huge_line_is_split_and_nothing_is_lost():
+    words = [f"word{i}" for i in range(3000)]
+    chunks = chunk_text(" ".join(words), ChunkingConfig(chunk_size=200, overlap=20), {})
+    assert all(c["token_count"] <= 200 for c in chunks)
+    joined = " ".join(c["content"] for c in chunks)
+    assert all(word in joined for word in words)
+
+
+def test_a_full_chunk_overlaps_the_next_one():
+    text = "\n".join(f"Sentence number {i} ends here." for i in range(60))
+    chunks = chunk_text(text, ChunkingConfig(chunk_size=100, overlap=20), {})
+    assert len(chunks) > 1
+    for before, after in zip(chunks, chunks[1:], strict=False):
+        assert after["content"].splitlines()[0] in before["content"]
+        assert after["token_count"] <= 100
+
+
+def test_empty_text_gives_no_chunks():
+    assert chunk_text("  \n\n", ChunkingConfig(), {}) == []
+
+
+def test_the_tokenizer_never_gets_a_huge_run_without_spaces(monkeypatch):
+    """It needs four times as long for twice the length."""
+    from src.ingestion.application import chunking
+
+    sizes, real = [], chunking._tokens
+    monkeypatch.setattr(chunking, "_tokens", lambda t: sizes.append(len(t)) or real(t))
+    line = "ACGTTGCA" * 5000
+    chunks = chunk_text(line, ChunkingConfig(chunk_size=200, overlap=0), {})
+    assert "".join(c["content"] for c in chunks) == line
+    assert max(sizes) <= 2000

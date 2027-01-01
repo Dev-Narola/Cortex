@@ -1,11 +1,7 @@
-"""
-Live document-status events.
+"""Live document-status events.
 
-The ingestion worker publishes every status transition to a per-tenant Redis
-channel; the ``/ws/ingestion`` socket subscribes to its tenant's channel and
-forwards the messages to the browser (progress bars, status badges).
-
-Message shape matches the frontend parser (``lib/websocket/parseEvent.ts``):
+The worker publishes every status change to a Redis channel of the tenant. The
+``/ws/ingestion`` socket forwards them to the browser, which reads
 ``{"type": "ingestion.status", "document_id", "status", "timestamp"}``.
 """
 
@@ -37,6 +33,6 @@ def status_message(document_id: uuid.UUID | str, status: DocumentStatus | str) -
 async def publish_status(
     tenant_id: uuid.UUID | str, document_id: uuid.UUID | str, status: DocumentStatus | str
 ) -> None:
-    """Publish one transition. Raises if Redis is unavailable (callers decide)."""
+    """Raises if Redis is unavailable: the caller decides what that means."""
     redis = await get_redis()
     await redis.publish(channel(tenant_id), status_message(document_id, status))

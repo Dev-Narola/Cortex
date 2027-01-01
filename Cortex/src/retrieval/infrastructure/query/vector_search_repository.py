@@ -1,28 +1,19 @@
-"""
-Async vector search repository.
-
-Tenant isolation: the ``WHERE tenant_id = :tenant_id`` clause is
-non-negotiable. The repository accepts only a ``tenant_id``-scoped
-query — there is no overload that omits it. ``SearchResult.score``
-is a *similarity* (higher is better); the underlying pgvector
-operator is the cosine *distance* (lower is better), and we
-convert here.
-"""
+"""Search by vector similarity (pgvector). Every query is for one tenant."""
 
 from __future__ import annotations
 
 import uuid
-from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.core.config import settings
 from src.ingestion.infrastructure.models import DocumentChunkModel, DocumentModel
 from src.retrieval.domain.entities import SearchResult
 
 
 class VectorSearchRepository:
-    """Async pgvector adapter for the ``document_chunks`` table."""
+    """Vector search over ``document_chunks``."""
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
@@ -34,16 +25,23 @@ class VectorSearchRepository:
         limit: int = 10,
     ) -> list[SearchResult]:
         """
-        Return the ``limit`` chunks closest to ``query_embedding``,
-        for the given tenant, ordered by descending similarity.
+        Return the chunks closest to ``query_embedding``, best first.
 
-        The SELECT joins ``document_chunks`` with ``documents`` so
-        the returned ``document_title`` is the real document title,
-        not a metadata blob. ``LEFT OUTER JOIN`` is used so a chunk
-        whose parent document was somehow deleted (e.g. failed
-        cascade) still surfaces — the title just falls back to the
-        storage URI from chunk metadata.
+        The score is a similarity (higher is better), made from pgvector's cosine
+        distance (lower is better).
         """
+        # The HNSW index covers every tenant and Postgres filters its candidates
+        # afterwards, so by default a small tenant could get no rows at all.
+        # Iterative scan keeps reading the index until ``limit`` rows survive
+        # the filter; ef_search below ``limit`` would also cap the result.
+        await self._session.execute(
+            select(
+                func.set_config("hnsw.iterative_scan", "strict_order", True),
+                func.set_config(
+                    "hnsw.ef_search", str(max(limit, settings.HNSW_EF_SEARCH)), True
+                ),
+            )
+        )
         distance_col = DocumentChunkModel.embedding.cosine_distance(
             query_embedding
         ).label("distance")
@@ -107,7 +105,3 @@ class VectorSearchRepository:
 
 
 __all__ = ["VectorSearchRepository"]
-
-# Quiesce unused-import warnings — ``Any`` is here for the row type
-# hint path used by callers that want to type-narrow manually.
-_ = Any

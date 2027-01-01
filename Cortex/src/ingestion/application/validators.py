@@ -6,10 +6,7 @@ from src.shared.exceptions import ValidationException
 
 
 class FileValidator:
-    """
-    Validates uploaded files for the ingestion pipeline.
-    Enforces MIME types, file extensions, and file sizes.
-    """
+    """Checks the name, type and size of an uploaded file."""
 
     ALLOWED_MIME_TYPES = {
         "application/pdf",
@@ -27,16 +24,9 @@ class FileValidator:
 
     @classmethod
     def validate_file(cls, filename: str, mime_type: str, file_obj: BinaryIO) -> None:
-        """
-        Validates the file against ingestion policies.
+        """Raise ``ValidationException`` if the file is not accepted.
 
-        Args:
-            filename: The original name of the file.
-            mime_type: The MIME type provided by the request.
-            file_obj: The actual file stream (to check size).
-
-        Raises:
-            ValidationException: If the file violates any policy.
+        Leaves ``file_obj`` at its start.
         """
         if not filename:
             raise ValidationException(
@@ -45,7 +35,6 @@ class FileValidator:
                 data={"field": "filename"},
             )
 
-        # Extension check
         ext = os.path.splitext(filename)[1].lower()
         if ext not in cls.ALLOWED_EXTENSIONS:
             raise ValidationException(
@@ -58,7 +47,6 @@ class FileValidator:
                 },
             )
 
-        # MIME type check
         if mime_type not in cls.ALLOWED_MIME_TYPES:
             raise ValidationException(
                 message=f"Unsupported MIME type: {mime_type}",
@@ -70,10 +58,9 @@ class FileValidator:
                 },
             )
 
-        # Size check
         file_obj.seek(0, os.SEEK_END)
         size_bytes = file_obj.tell()
-        file_obj.seek(0)  # Reset pointer for subsequent reads
+        file_obj.seek(0)
 
         if size_bytes == 0:
             raise ValidationException(

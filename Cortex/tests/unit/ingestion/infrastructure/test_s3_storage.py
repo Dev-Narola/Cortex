@@ -8,18 +8,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 from botocore.exceptions import ClientError
 
-from src.ingestion.infrastructure.s3_storage import (
-    S3Storage,
-    generate_document_uri,
-)
+from src.ingestion.infrastructure.s3_storage import S3Storage
 from src.ingestion.infrastructure.storage import ObjectNotFoundError
-
-
-def test_generate_document_uri():
-    uri = generate_document_uri(
-        tenant_id="tenant-123", document_id="doc-456", filename="report.pdf"
-    )
-    assert uri == "tenants/tenant-123/documents/doc-456/original/report.pdf"
 
 
 @pytest.fixture

@@ -32,8 +32,8 @@ is intentionally no way to query across tenants.
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from alembic import op
 
+from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "7c8d9e0f1a2b"

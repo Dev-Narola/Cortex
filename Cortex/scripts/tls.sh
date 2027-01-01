@@ -1,16 +1,14 @@
 #!/usr/bin/env bash
-# =============================================================================
-# Cortex - Let's Encrypt certificate via the certbot container (webroot).
+# Let's Encrypt certificate, made and renewed by the certbot container.
 #
-#   tls.sh issue <hostname>   first certificate (nginx must be serving the
-#                             site-http template, which answers ACME on :80)
-#   tls.sh renew              cron: weekly; reloads nginx only after a renewal
+#   tls.sh issue <hostname>   the first certificate; nginx must already serve
+#                             the HTTP site, where Let's Encrypt looks for the proof
+#   tls.sh renew              from cron, weekly; does nothing until 30 days before the end
 #
-# Then switch nginx to TLS in Cortex/docker/.env:
+# After "issue", turn TLS on in Cortex/docker/.env:
 #   NGINX_SITE=tls
 #   CORTEX_PUBLIC_HOST=<hostname>
-# and recreate it:  docker compose -f Cortex/docker/docker-compose.prod.yml up -d nginx
-# =============================================================================
+# and run:  docker compose -f Cortex/docker/docker-compose.prod.yml up -d
 set -Eeuo pipefail
 
 CERTBOT=(docker run --rm
@@ -25,12 +23,9 @@ case "${1:-}" in
             --agree-tos --register-unsafely-without-email --non-interactive
         ;;
     renew)
-        "${CERTBOT[@]}" renew --webroot -w /var/www/certbot --quiet \
-            --deploy-hook "touch /etc/letsencrypt/.renewed"
-        if [[ -e /opt/cortex/letsencrypt/.renewed ]]; then
-            docker exec cortex-nginx nginx -s reload
-            docker run --rm -v /opt/cortex/letsencrypt:/le alpine rm -f /le/.renewed
-        fi
+        "${CERTBOT[@]}" renew --webroot -w /var/www/certbot --quiet
+        # nginx reads a new certificate only on a reload. Without one, a reload changes nothing.
+        docker exec cortex-nginx nginx -s reload
         ;;
     *)
         echo "usage: tls.sh issue <hostname> | tls.sh renew" >&2

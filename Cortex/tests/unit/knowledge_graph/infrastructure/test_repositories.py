@@ -5,15 +5,14 @@ Unit tests for Knowledge Graph repositories.
 from __future__ import annotations
 
 import uuid
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
 
 import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 
 from src.core.database import Base
 from src.knowledge_graph.domain.entities import GraphEntity, GraphRelationship
 from src.knowledge_graph.domain.value_objects import EntityType, RelationshipType
-from src.knowledge_graph.infrastructure.models import KGEntityModel, KGRelationModel
 from src.knowledge_graph.infrastructure.repositories import (
     GraphEntityRepository,
     GraphRelationshipRepository,
@@ -67,11 +66,8 @@ def test_entity_repository_crud(sync_db_session):
     assert len(results) == 1
     assert results[0].name == "FastAPI"
 
-    # Delete
-    deleted = repo.delete(tenant_id=tenant_id, entity_id=entity.id)
-    sync_db_session.commit()
-    assert deleted is True
-    assert repo.get(tenant_id=tenant_id, entity_id=entity.id) is None
+    # % is a character to look for, not a wildcard
+    assert repo.search(tenant_id=tenant_id, query="F%I") == []
 
 
 def test_relationship_repository_crud(sync_db_session):

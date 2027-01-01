@@ -1,21 +1,14 @@
-"""
-HTTP interface for the identity bounded context.
+"""HTTP routes for sign-in, users, tenants and API keys.
 
-All routes here are mounted under `/api/v1` by `src/api.py` and
-delegate to the application services in
-`src.identity.application.services`. Request/response models are
-Pydantic v2 (kept local to this file so the domain layer stays
-framework-free).
-
-OpenAPI documentation is generated automatically by FastAPI from the
-type hints and Pydantic models; the docstrings below provide the
-human-readable summary shown in `/docs`.
+The request and response models live here, so the domain needs no framework.
 """
 
 from __future__ import annotations
 
 import uuid
+from typing import Literal
 
+import redis
 from fastapi import (
     APIRouter,
     Depends,
@@ -26,18 +19,24 @@ from fastapi import (
     Response,
     status,
 )
-import redis
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
+from src.core.config import settings as app_settings
+from src.core.database import get_db
+from src.core.dependencies import (
+    get_current_user,
+    require_admin,
+    require_member,
+)
 from src.identity.application.services import (
     INVITE_TTL,
+    MAX_WORKSPACES_TRIED,
     PASSWORD_RESET_TTL,
     AcceptInviteService,
     AuthenticateUserService,
-    ManageUsersService,
     CreateApiKeyService,
-    CreateTenantService,
+    ManageUsersService,
     RegisterTenantService,
     ResetPasswordService,
     RevokeApiKeyService,
@@ -46,102 +45,25 @@ from src.identity.application.services import (
 )
 from src.identity.domain.entities import ApiKey, Plan, Role, Tenant, User
 from src.identity.infrastructure import token_denylist
-from src.identity.infrastructure.security import decode_access_token
-from src.shared.exceptions import UnauthorizedException
-from src.core.config import settings as app_settings
-from src.core.database import get_db
-from src.core.dependencies import (
-    get_current_user,
-    require_admin,
-    require_member,
-)
-
-# V4 Phase 15 / Phase 30 — audit event wiring on the
-# privileged routes (login, API key create / revoke,
-# tenant / user / role changes). The audit log is
-# append-only; the audit row is the *only* evidence
-# the operator has that an action happened, so the
-# call sites catch AuditRecordingError and log a
-# critical line (the security gap is signal, not
-# silent) but do not re-raise — the underlying
-# action has already succeeded.
-from src.observability.application.audit_service import (  # noqa: E402
-    AuditRecordingError,
-    AuditService,
-)
-from src.observability.domain.entities import AuditAction  # noqa: E402
-from src.observability.infrastructure.repositories import (  # noqa: E402
-    AuditSqlRepository,
-)
-
+from src.identity.infrastructure.repositories import TenantRepository, UserRepository
+from src.identity.infrastructure.security import MAX_PASSWORD_BYTES, decode_access_token
+from src.limits.infrastructure.request_limits import enforce
+from src.observability.application.audit_service import record_audit
+from src.observability.domain.entities import AuditAction
+from src.shared.exceptions import BaseAppException, ConflictException, UnauthorizedException
 
 router = APIRouter()
 
 
-def _client_ip(request: Request | None) -> str | None:
-    """Best-effort client IP extraction.
-
-    Reads ``X-Forwarded-For`` first (the operator's
-    load balancer / ingress is expected to set it),
-    then ``request.client.host``. Returns ``None`` if
-    neither is available (which the audit row treats
-    as "unknown" — never as a 500).
-    """
-    if request is None:
-        return None
-    xff = request.headers.get("x-forwarded-for")
-    if xff:
-        # XFF is a comma-separated list; the first
-        # entry is the original client.
-        return xff.split(",")[0].strip()
-    if request.client is not None:
-        return request.client.host
-    return None
+def _client_ip(request: Request) -> str | None:
+    """The caller's address: ``ProxyHeadersMiddleware`` has already applied
+    ``X-Forwarded-For``, and only when a trusted proxy sent it."""
+    return request.client.host if request.client else None
 
 
-def _safe_audit(
-    db: Session,
-    *,
-    tenant_id: uuid.UUID,
-    action: AuditAction,
-    actor_user_id: uuid.UUID | None = None,
-    resource_type: str | None = None,
-    resource_id: str | None = None,
-    metadata: dict | None = None,
-    ip_address: str | None = None,
-) -> None:
-    """Record an audit event, swallowing + logging the failure.
-
-    Used by the route layer. The underlying action
-    (login, API key create, tenant update) has
-    already succeeded by the time the audit row is
-    attempted; we never want to fail the request
-    because the audit log write failed. We do want
-    to make the gap visible: critical log + a
-    counter tick (handled inside ``AuditService``).
-    """
-    try:
-        AuditService(repository=AuditSqlRepository(db)).record(
-            tenant_id=tenant_id,
-            action=action,
-            actor_user_id=actor_user_id,
-            resource_type=resource_type,
-            resource_id=str(resource_id) if resource_id else None,
-            metadata=metadata or {},
-            ip_address=ip_address,
-        )
-    except AuditRecordingError:
-        # The counter + critical log already fired
-        # inside AuditService. We intentionally do
-        # not raise — the action that was audited
-        # has already succeeded and the user should
-        # not see a 500 for a logging-side failure.
-        pass
-
-
-# ---------------------------------------------------------------------------
-# Pydantic request/response models
-# ---------------------------------------------------------------------------
+def _limit_signups(request: Request) -> None:
+    """Public routes that hash a password: each call costs the CPU ~250 ms."""
+    enforce("signup", str(_client_ip(request)), app_settings.LOGIN_ATTEMPTS_PER_MINUTE)
 
 
 class _Base(BaseModel):
@@ -149,35 +71,21 @@ class _Base(BaseModel):
 
 
 class RegisterRequest(_Base):
-    """Body for `POST /auth/register`.
-
-    **F2 update.** The F2 frontend spec separates user
-    registration from workspace creation. To support
-    that flow without a second "register user only"
-    endpoint, the tenant fields are now optional. If
-    they are absent, the service auto-creates a
-    per-user "personal" tenant so the user has a
-    tenant scope immediately and the post-auth flow
-    (workspace setup, dashboard) works without an
-    intermediate `POST /tenants` call.
-
-    When the F2 frontend wants to create the workspace
-    explicitly, it calls the new `POST /tenants`
-    endpoint — that creates a *real* tenant and
-    rebinds the user to it.
-    """
+    """Body for `POST /auth/register`. Unless both tenant fields are given, the
+    user gets a "personal" workspace."""
 
     tenant_name: str | None = Field(default=None, min_length=1, max_length=255)
     tenant_slug: str | None = Field(default=None, min_length=2, max_length=63)
     email: str = Field(..., min_length=3, max_length=320)
-    password: str = Field(..., min_length=8, max_length=128)
+    password: str = Field(..., min_length=8, max_length=MAX_PASSWORD_BYTES)
     full_name: str | None = Field(default=None, max_length=255)
 
 
 class LoginRequest(_Base):
-    """Body for `POST /auth/login`."""
+    """Body for `POST /auth/login`. `tenant_slug` is only needed when the same
+    email and password open several workspaces (the 409 lists them)."""
 
-    tenant_slug: str = Field(..., min_length=2, max_length=63)
+    tenant_slug: str | None = Field(default=None, min_length=2, max_length=63)
     email: str = Field(..., min_length=3, max_length=320)
     password: str = Field(..., min_length=1, max_length=128)
 
@@ -229,24 +137,10 @@ class UpdateTenantRequest(_Base):
     settings: dict | None = None
 
 
-class CreateTenantRequest(_Base):
-    """Body for `POST /tenants`.
-
-    **F2 Part 2 (Task 15).** The F2 workspace-creation
-    step. A user who registered without a workspace
-    (the new flow where `tenant_name` is optional on
-    `/auth/register`) calls this to spin up a real
-    workspace and have themselves rebound to it as the
-    owner.
-    """
-
-    name: str = Field(..., min_length=1, max_length=255)
-    slug: str = Field(..., min_length=2, max_length=63)
-
-
 class CreateApiKeyRequest(_Base):
     name: str = Field(..., min_length=1, max_length=255)
-    scopes: list[str] = Field(default_factory=list)
+    # Any other scope would give a key that can do nothing.
+    scopes: list[Literal["documents:read", "documents:write"]] = Field(default_factory=list)
     # Per-key request limit; omitted = the tenant default.
     rate_limit_per_min: int | None = Field(default=None, ge=1, le=100_000)
 
@@ -263,15 +157,9 @@ class ApiKeyResponse(_Base):
 
 
 class ApiKeyCreatedResponse(ApiKeyResponse):
-    """Returned exactly once at creation time — the `raw_key` is
-    never recoverable after this response is delivered."""
+    """The only response that contains `raw_key`: it cannot be shown again."""
 
     raw_key: str
-
-
-# ---------------------------------------------------------------------------
-# Mapping helpers
-# ---------------------------------------------------------------------------
 
 
 def _user_to_response(user: User) -> UserResponse:
@@ -313,9 +201,7 @@ def _api_key_to_response(key: ApiKey) -> ApiKeyResponse:
     )
 
 
-# ---------------------------------------------------------------------------
 # Authentication
-# ---------------------------------------------------------------------------
 
 
 @router.post(
@@ -335,17 +221,9 @@ def register_tenant(
     response: Response,
     db: Session = Depends(get_db),
 ) -> TokenResponse:
-    """
-    Register a new tenant workspace and the user who owns it. The
-    caller becomes the OWNER of the freshly created tenant and is
-    immediately issued an access + refresh token pair.
-
-    **F2 update.** If `tenant_name` + `tenant_slug` are omitted,
-    the service auto-creates a per-user "personal" tenant so the
-    caller is still authenticated against a valid tenant. The
-    caller can later call `POST /tenants` to create a real
-    workspace and have the user rebound to it.
-    """
+    """Create a workspace and its first user, who becomes the owner and is signed
+    in: the response contains an access and a refresh token."""
+    _limit_signups(request)
     service = RegisterTenantService(db)
     result = service.execute(
         tenant_name=body.tenant_name,
@@ -354,20 +232,13 @@ def register_tenant(
         owner_password=body.password,
         owner_full_name=body.full_name,
     )
-    # Now log the new owner in to issue tokens. This re-uses the
-    # authenticate service, so password verification is consistent.
     auth = AuthenticateUserService(db)
     issued = auth.execute(
         tenant_slug=result.tenant.slug,
         email=body.email,
         password=body.password,
     )
-    # V4 Phase 30 — record the tenant creation. The
-    # owner is the actor; the new tenant id is both
-    # the resource and the audit tenant scope. Done
-    # *after* the service call so a failed write
-    # never blocks registration.
-    _safe_audit(
+    record_audit(
         db,
         tenant_id=result.tenant.id,
         action=AuditAction.TENANT_CREATED,
@@ -377,12 +248,6 @@ def register_tenant(
         metadata={"slug": result.tenant.slug, "name": result.tenant.name},
         ip_address=_client_ip(request),
     )
-    # The V3 services auto-commit internally, so the
-    # tenant + user rows are already persisted. The
-    # audit row is appended in the *same* session and
-    # needs an explicit commit before the request
-    # handler returns; otherwise the row would be
-    # rolled back when ``get_db`` closes the session.
     db.commit()
     response.status_code = status.HTTP_201_CREATED
     return TokenResponse(
@@ -403,6 +268,7 @@ def register_tenant(
     responses={
         200: {"description": "Authentication successful"},
         401: {"description": "Invalid credentials"},
+        409: {"description": "Several workspaces match; `data.workspaces` lists them"},
     },
 )
 def login(
@@ -410,64 +276,40 @@ def login(
     request: Request,
     db: Session = Depends(get_db),
 ) -> TokenResponse:
-    """
-    Authenticate with `tenant_slug` + `email` + `password` and
-    receive a new access + refresh token pair.
-    """
-    from src.limits.infrastructure.request_limits import enforce
-
-    # Brute-force guard: attempts per client IP per tenant slug.
-    enforce("login", f"{_client_ip(request)}:{body.tenant_slug}", app_settings.LOGIN_ATTEMPTS_PER_MINUTE)
-    service = AuthenticateUserService(db)
+    """Sign in with email and password. `tenant_slug` chooses between several workspaces."""
+    # Many addresses cannot share the work of guessing one password. The account's
+    # limit is higher, so one address cannot use it up and lock the owner out.
+    limit = app_settings.LOGIN_ATTEMPTS_PER_MINUTE
+    enforce("login", str(_client_ip(request)), limit)
+    enforce("login-account", body.email.lower(), limit * 5)
+    slug = (body.tenant_slug or "").lower()
     try:
-        issued = service.execute(
-            tenant_slug=body.tenant_slug,
-            email=body.email,
-            password=body.password,
+        issued = AuthenticateUserService(db).execute(
+            tenant_slug=body.tenant_slug, email=body.email, password=body.password
         )
-    except Exception:
-        # V4 Phase 30 — failed login audit. The
-        # tenant_slug from the request body is the
-        # only tenant context we have; we still try
-        # to resolve the tenant id so the audit row
-        # is properly tenant-scoped (a failed login
-        # is a per-tenant security event, not a
-        # global one).
-        try:
-            from src.identity.infrastructure.repositories import (
-                TenantRepository,
+    except ConflictException:
+        raise  # the password was right; a workspace has to be chosen
+    except BaseAppException:
+        if slug:
+            tenant = TenantRepository(db).find_by_slug(slug)
+            tenant_ids = [tenant.id] if tenant else []
+        else:
+            accounts = UserRepository(db).list_active_by_email(
+                body.email, limit=MAX_WORKSPACES_TRIED
             )
-
-            tenant_obj = (
-                TenantRepository(db).find_by_slug(body.tenant_slug)
-                if body.tenant_slug
-                else None
-            )
-            tenant_id = tenant_obj.id if tenant_obj else None
-        except Exception:
-            tenant_id = None
-
-        if tenant_id:
-            _safe_audit(
+            tenant_ids = [account.tenant_id for account in accounts]
+        for tenant_id in tenant_ids:
+            record_audit(
                 db,
                 tenant_id=tenant_id,
                 action=AuditAction.LOGIN_FAILURE,
                 resource_type="session",
-                resource_id=None,
-                metadata={
-                    "tenant_slug": body.tenant_slug,
-                    "email": body.email,
-                },
+                metadata={"tenant_slug": slug, "email": body.email},
                 ip_address=_client_ip(request),
             )
-            # Commit so the failure audit row is durable
-            # even when the underlying auth error is
-            # re-raised to the client.
-            db.commit()
-        else:
-            db.rollback()
+        db.commit()
         raise
-    _safe_audit(
+    record_audit(
         db,
         tenant_id=issued.tenant.id,
         action=AuditAction.LOGIN_SUCCESS,
@@ -476,9 +318,6 @@ def login(
         resource_id=issued.user.id,
         ip_address=_client_ip(request),
     )
-    # Commit so the audit row is durable — the
-    # ``AuthenticateUserService`` updates ``last_login``
-    # but does not commit the audit row.
     db.commit()
     return TokenResponse(
         access_token=issued.access_token,
@@ -541,9 +380,7 @@ def logout(body: RefreshRequest) -> Response:
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-# ---------------------------------------------------------------------------
 # Users
-# ---------------------------------------------------------------------------
 
 
 @router.get(
@@ -589,9 +426,7 @@ def update_me(
     return _user_to_response(updated)
 
 
-# ---------------------------------------------------------------------------
 # Tenants
-# ---------------------------------------------------------------------------
 
 
 @router.get(
@@ -637,12 +472,6 @@ def update_my_tenant(
         plan=body.plan,
         settings=body.settings,
     )
-    # V4 Phase 30 — tenant changes (name, plan,
-    # settings) are audited. The metadata captures
-    # only the *fields* that actually changed, not
-    # the full new value, so a tenant-wide PII
-    # field accidentally placed under ``settings``
-    # is not leaked into the audit log.
     changed_fields: list[str] = []
     if body.name is not None and body.name != tenant.name:
         changed_fields.append("name")
@@ -650,7 +479,7 @@ def update_my_tenant(
         changed_fields.append("plan")
     if body.settings is not None:
         changed_fields.append("settings")
-    _safe_audit(
+    record_audit(
         db,
         tenant_id=tenant.id,
         action=AuditAction.TENANT_UPDATED,
@@ -660,120 +489,11 @@ def update_my_tenant(
         metadata={"changed_fields": changed_fields},
         ip_address=_client_ip(request),
     )
-    # Commit so the audit row is durable.
     db.commit()
     return _tenant_to_response(updated)
 
 
-# ---------------------------------------------------------------------------
-# Tenant self-service (F2 Part 2 — workspace creation)
-# ---------------------------------------------------------------------------
-
-
-@router.post(
-    "/tenants",
-    response_model=TokenResponse,
-    status_code=status.HTTP_201_CREATED,
-    summary="Create a new workspace (tenant) for the current user",
-    responses={
-        201: {"description": "Tenant created; user rebound as owner; tokens issued"},
-        400: {"description": "Validation error"},
-        401: {"description": "Not authenticated"},
-        409: {"description": "Tenant slug already in use"},
-    },
-)
-def create_my_tenant(
-    body: CreateTenantRequest,
-    request: Request,
-    current: tuple[User, Tenant] = Depends(get_current_user),
-    db: Session = Depends(get_db),
-) -> TokenResponse:
-    """**F2 Part 2 (Task 15).** The F2 workspace-creation step.
-
-    A user who registered without a workspace (the new flow
-    where ``tenant_name`` is optional on ``/auth/register``)
-    calls this to spin up a real workspace and have
-    themselves rebound to it as the owner. The response
-    is a fresh ``TokenResponse`` so the client can persist
-    the new ``user.tenant_id`` (the user is now bound to
-    the new tenant) and the new access/refresh tokens
-    that reflect the rebind.
-    """
-    user, _ = current
-    service = CreateTenantService(db)
-    result = service.execute(
-        user_id=user.id,
-        tenant_name=body.name,
-        tenant_slug=body.slug,
-    )
-    # Now log the user back in against the new tenant.
-    # The password isn't available client-side on this
-    # flow (we only have the access token), so we issue
-    # tokens by re-encoding the JWT claims for the new
-    # tenant_id. The simplest way: re-authenticate via
-    # the verify_password path. We don't have the
-    # password in the request, so instead we mint a
-    # fresh token pair via the security helpers using
-    # the rebound user.
-    from src.identity.infrastructure.security import (
-        create_access_token,
-        create_refresh_token,
-        jwt_default_expiry,
-    )
-
-    access = create_access_token(
-        subject=str(result.user.id),
-        extra_claims={
-            "tenant_id": str(result.tenant.id),
-            "role": result.user.role.value,
-            "email": result.user.email,
-        },
-    )
-    refresh = create_refresh_token(
-        subject=str(result.user.id),
-        extra_claims={"tenant_id": str(result.tenant.id)},
-    )
-    # V4 Phase 30 — workspace creation is the F2
-    # counterpart of TENANT_CREATED (registration) and
-    # gets its own audit action. The actor is the
-    # rebound user; the new tenant is both the resource
-    # and the audit tenant scope.
-    from src.observability.domain.entities import AuditAction  # noqa: F401
-    from src.observability.infrastructure.repositories import (  # noqa: F401
-        AuditSqlRepository,
-    )
-    from src.observability.application.audit_service import (  # noqa: F401
-        AuditService,
-        AuditRecordingError,
-    )
-
-    try:
-        AuditService(repository=AuditSqlRepository(db)).record(
-            tenant_id=result.tenant.id,
-            action=AuditAction.TENANT_CREATED,
-            actor_user_id=result.user.id,
-            resource_type="tenant",
-            resource_id=result.tenant.id,
-            metadata={"slug": result.tenant.slug, "name": result.tenant.name},
-            ip_address=_client_ip(request),
-        )
-    except AuditRecordingError:
-        pass
-
-    db.commit()
-    return TokenResponse(
-        access_token=access,
-        refresh_token=refresh,
-        token_type="bearer",
-        expires_in=int(jwt_default_expiry().total_seconds()),
-        user=_user_to_response(result.user),
-        tenant=_tenant_to_response(result.tenant),
-    )
-
-
-# ---------------------------------------------------------------------------
 # API keys
-# ---------------------------------------------------------------------------
 
 
 @router.post(
@@ -799,16 +519,11 @@ def create_api_key(
     issued = service.execute(
         tenant_id=tenant.id,
         name=body.name,
-        scopes=body.scopes,
+        scopes=list(body.scopes),
         created_by=user.id,
         rate_limit_per_min=body.rate_limit_per_min,
     )
-    # V4 Phase 30 — API key creation is a privileged
-    # action; the audit row records the actor, the
-    # new key id, and the scopes. The raw key is
-    # *never* written to the audit log (it's only
-    # in the response body, returned once).
-    _safe_audit(
+    record_audit(
         db,
         tenant_id=tenant.id,
         action=AuditAction.API_KEY_CREATED,
@@ -818,9 +533,6 @@ def create_api_key(
         metadata={"name": body.name, "scopes": list(body.scopes)},
         ip_address=_client_ip(request),
     )
-    # Commit so the audit row is durable; the V3
-    # ``CreateApiKeyService`` commits the key but
-    # not the audit.
     db.commit()
     base = _api_key_to_response(issued.api_key)
     return ApiKeyCreatedResponse(
@@ -873,10 +585,7 @@ def revoke_api_key(
     user, tenant = current
     service = RevokeApiKeyService(db)
     key = service.execute(api_key_id=api_key_id, tenant_id=tenant.id)
-    # V4 Phase 30 — API key revocation is a privileged
-    # action; the audit row is the only place a
-    # future operator can find out who revoked what.
-    _safe_audit(
+    record_audit(
         db,
         tenant_id=tenant.id,
         action=AuditAction.API_KEY_REVOKED,
@@ -886,7 +595,6 @@ def revoke_api_key(
         metadata={"name": key.name},
         ip_address=_client_ip(request),
     )
-    # Commit so the audit row is durable.
     db.commit()
     return _api_key_to_response(key)
 
@@ -894,9 +602,7 @@ def revoke_api_key(
 __all__ = ["router"]
 
 
-# ---------------------------------------------------------------------------
-# User management (FR-ID-02): list, invite, change role / activation
-# ---------------------------------------------------------------------------
+# User management: list, invite, change role or activation, reset password
 
 
 class InviteUserRequest(_Base):
@@ -918,7 +624,7 @@ class UpdateUserRequest(_Base):
 
 class AcceptInviteRequest(_Base):
     token: str = Field(..., min_length=10)
-    password: str = Field(..., min_length=8, max_length=128)
+    password: str = Field(..., min_length=8, max_length=MAX_PASSWORD_BYTES)
     full_name: str | None = Field(default=None, max_length=255)
 
 
@@ -929,7 +635,7 @@ class PasswordResetLinkResponse(_Base):
 
 class ResetPasswordRequest(_Base):
     token: str = Field(..., min_length=10)
-    password: str = Field(..., min_length=8, max_length=128)
+    password: str = Field(..., min_length=8, max_length=MAX_PASSWORD_BYTES)
 
 
 @router.get("/users", response_model=list[UserResponse], summary="List the tenant's users")
@@ -955,7 +661,7 @@ def invite_user(
 ) -> InviteResponse:
     actor, tenant = current
     token = ManageUsersService(db).invite(actor=actor, email=body.email, role=body.role)
-    _safe_audit(
+    record_audit(
         db,
         tenant_id=tenant.id,
         action=AuditAction.USER_INVITED,
@@ -987,7 +693,7 @@ def issue_password_reset(
 ) -> PasswordResetLinkResponse:
     actor, tenant = current
     token = ManageUsersService(db).password_reset_token(actor=actor, user_id=user_id)
-    _safe_audit(
+    record_audit(
         db,
         tenant_id=tenant.id,
         action=AuditAction.USER_UPDATED,
@@ -1011,8 +717,9 @@ def issue_password_reset(
 def reset_password(
     body: ResetPasswordRequest, request: Request, db: Session = Depends(get_db)
 ) -> Response:
+    _limit_signups(request)
     user = ResetPasswordService(db).execute(token=body.token, password=body.password)
-    _safe_audit(
+    record_audit(
         db,
         tenant_id=user.tenant_id,
         action=AuditAction.USER_UPDATED,
@@ -1038,7 +745,7 @@ def update_user(
     user = ManageUsersService(db).update(
         actor=actor, user_id=user_id, role=body.role, is_active=body.is_active
     )
-    _safe_audit(
+    record_audit(
         db,
         tenant_id=tenant.id,
         action=AuditAction.ROLE_CHANGED if body.role is not None else AuditAction.USER_UPDATED,
@@ -1063,10 +770,11 @@ def accept_invite(
     request: Request,
     db: Session = Depends(get_db),
 ) -> TokenResponse:
+    _limit_signups(request)
     issued = AcceptInviteService(db).execute(
         token=body.token, password=body.password, full_name=body.full_name
     )
-    _safe_audit(
+    record_audit(
         db,
         tenant_id=issued.tenant.id,
         action=AuditAction.USER_UPDATED,

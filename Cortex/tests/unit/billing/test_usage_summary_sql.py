@@ -38,3 +38,13 @@ def test_summary_query_is_portable_to_postgres():
         "rerank_units": 2,
         "estimated_cost_usd": 0.001,
     }
+
+
+def test_the_cost_of_an_event_is_the_sum_of_its_units():
+    session = MagicMock()
+    session.execute.return_value.all.return_value = [
+        ("completion", "input_tokens", 100, 0.25),
+        ("completion", "output_tokens", 20, 0.5),
+    ]
+    totals = UsageEventSqlRepository(session).aggregate_for_tenant(uuid.uuid4())
+    assert totals["completion"] == {"cost_usd": 0.75, "input_tokens": 100.0, "output_tokens": 20.0}

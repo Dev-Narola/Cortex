@@ -11,8 +11,6 @@ from __future__ import annotations
 
 import uuid
 
-import pytest
-
 from src.ingestion.domain.entities import (
     Document,
     DocumentStatus,
@@ -271,41 +269,6 @@ def test_repo_update_status_string_is_accepted(db_session, make_tenant):
     assert updated.status is DocumentStatus.FAILED
 
 
-def test_repo_update_status_with_expected_version_acts_as_optimistic_lock(db_session, make_tenant):
-    tenant, user = make_tenant()
-    doc = DocumentRepository(db_session).create(_make_document(tenant.id, user.id))
-    db_session.commit()
-
-    repo = DocumentRepository(db_session)
-    # Correct version -> write goes through, and we bump the
-    # version so the next caller with expected_version=1 is
-    # actually stale.
-    updated = repo.update_status(
-        doc.id,
-        tenant_id=tenant.id,
-        status=DocumentStatus.FAILED,
-        expected_version=1,
-        bump_version=True,
-    )
-    db_session.commit()
-    assert updated is not None
-    assert updated.status is DocumentStatus.FAILED
-    assert updated.version == 2
-
-    # Stale version -> no-op; status is unchanged from the
-    # caller's POV and the version is not bumped again.
-    again = repo.update_status(
-        doc.id,
-        tenant_id=tenant.id,
-        status=DocumentStatus.PENDING,
-        expected_version=1,  # stale: row is now at version 2
-    )
-    db_session.commit()
-    assert again is not None
-    assert again.status is DocumentStatus.FAILED
-    assert again.version == 2  # not bumped, not overwritten
-
-
 def test_repo_update_status_with_bump_version(db_session, make_tenant):
     tenant, user = make_tenant()
     doc = DocumentRepository(db_session).create(_make_document(tenant.id, user.id))
@@ -340,51 +303,3 @@ def test_repo_update_status_missing_returns_none(db_session, make_tenant):
 # ---------------------------------------------------------------------------
 # update (entity-level write path)
 # ---------------------------------------------------------------------------
-
-
-def test_repo_update_persists_entity_changes(db_session, make_tenant):
-    tenant, user = make_tenant()
-    repo = DocumentRepository(db_session)
-    doc = repo.create(_make_document(tenant.id, user.id, title="original"))
-    db_session.commit()
-
-    doc.rename("renamed")
-    doc.mark_failed()
-    updated = repo.update(doc)
-    db_session.commit()
-
-    row = db_session.get(DocumentModel, doc.id)
-    assert row.title == "renamed"
-    assert row.status == "failed"
-    assert updated.title == "renamed"
-    assert updated.status is DocumentStatus.FAILED
-
-
-def test_repo_update_rejects_cross_tenant_entity(db_session, make_tenant):
-    """
-    If a domain entity is constructed with a different
-    `tenant_id` than the row in the DB, the repository refuses to
-    write. This is the safety net for the
-    "this-domain-entity-doesn't-belong-here" mistake.
-    """
-    t1, u1 = make_tenant()
-    t2, u2 = make_tenant()
-    repo = DocumentRepository(db_session)
-    doc = repo.create(_make_document(t1.id, u1.id))
-    db_session.commit()
-
-    # Rebuild the entity against the wrong tenant.
-    spoofed = Document(
-        id=doc.id,
-        tenant_id=t2.id,  # wrong tenant
-        source_type=doc.source_type,
-        title=doc.title,
-        mime_type=doc.mime_type,
-        created_by=u2.id,
-        version=doc.version,
-        status=doc.status,
-        created_at=doc.created_at,
-    )
-
-    with pytest.raises(Exception):  # noqa: B017
-        repo.update(spoofed)

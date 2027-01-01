@@ -18,7 +18,7 @@ from src.knowledge_graph.infrastructure.repositories import (
     GraphEntityRepository,
     GraphRelationshipRepository,
 )
-from src.shared.exceptions import NotFoundException, ValidationException
+from src.shared.exceptions import NotFoundException
 
 
 def _seed_graph(db_session, tenant_id):

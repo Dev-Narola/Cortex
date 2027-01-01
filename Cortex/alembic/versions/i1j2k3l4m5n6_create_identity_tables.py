@@ -44,8 +44,9 @@ is the first time the tables exist in a real DB.
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from alembic import op
 from sqlalchemy.dialects import postgresql
+
+from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "i1j2k3l4m5n6"

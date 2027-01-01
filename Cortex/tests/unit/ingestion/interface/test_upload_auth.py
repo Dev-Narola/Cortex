@@ -88,16 +88,14 @@ def test_document_write_auth_jwt_user_id_not_tenant_id() -> None:
     not the tenant id. This is the exact assertion that
     was violated by the original bug.
     """
-    from src.ingestion.interface.rest.auth import (
-        _verify_ingestion_auth,
-    )
-
     # We monkey-patch the collaborators via the
     # module's globals; this is enough to drive the
     # JWT branch in ``_verify_ingestion_auth`` and
     # assert it returns the user id for ``created_by``.
-    from src.ingestion.interface import rest as rest_pkg
     from src.ingestion.interface.rest import auth as auth_mod
+    from src.ingestion.interface.rest.auth import (
+        _verify_ingestion_auth,
+    )
 
     user = _FakeUser()
     tenant = _FakeTenant()

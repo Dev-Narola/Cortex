@@ -5,7 +5,11 @@ import pytest
 from src.ingestion.domain.entities import Document
 from src.ingestion.infrastructure.repositories import DocumentRepository
 from src.ingestion.infrastructure.storage import LocalStorage
-from src.ingestion.interface.rest.auth import DocumentWriteAuth, require_document_read, require_document_write
+from src.ingestion.interface.rest.auth import (
+    DocumentWriteAuth,
+    require_document_read,
+    require_document_write,
+)
 from src.ingestion.interface.rest.routes import get_s3_storage
 from src.main import app
 

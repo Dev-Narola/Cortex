@@ -3,6 +3,7 @@ import uuid
 import pytest
 
 from src.ingestion.domain.entities import Document, DocumentStatus
+from src.ingestion.infrastructure.models import DocumentModel
 from src.ingestion.infrastructure.repositories import DocumentRepository
 from src.ingestion.infrastructure.storage import LocalStorage
 from src.ingestion.interface.rest.routes import get_s3_storage
@@ -97,6 +98,20 @@ async def test_get_document_status(
     data = response.json()
     assert data["document_id"] == str(doc.id)
     assert data["status"] == DocumentStatus.PENDING.value
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_an_old_error_is_not_shown_after_a_good_retry(
+    client, setup_auth, db_session, tenant_id, override_storage
+):
+    doc = DocumentRepository(db_session).create(_make_doc(tenant_id, "retried.pdf"))
+    row = db_session.get(DocumentModel, doc.id)
+    for status, error in (("failed", "Unreadable."), ("indexed", None)):
+        row.status, row.last_error = status, "Unreadable."
+        db_session.commit()
+        body = (await client.get(f"/api/v1/documents/{doc.id}/status")).json()
+        assert (body["status"], body["error"]) == (status, error)
 
 
 @pytest.mark.integration

@@ -116,7 +116,6 @@ class TestCitationValidation:
         chunk ids, an attempted citation that doesn't match any
         of them must be rejected.
         """
-        from src.retrieval.domain.entities import SearchResult
 
         retrieved_chunk_ids = {uuid.uuid4(), uuid.uuid4()}
         fabricated = uuid.uuid4()

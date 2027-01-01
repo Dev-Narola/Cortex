@@ -18,7 +18,6 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from src.agents.application.services import (
-    FlattenedToolCall,
     GetAgentRunService,
     _ms_between,
     _pick_final_answer_step,
@@ -27,7 +26,6 @@ from src.agents.application.services import (
     serialise_run,
 )
 from src.execution.domain.entities import AgentRun, AgentRunStatus, AgentStep
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -412,8 +410,8 @@ class TestGetAgentRunService:
         and returns the entity (not None) when the row
         exists.
         """
-        from src.execution.infrastructure.repositories import ExecutionRepository
         from src.execution.domain.entities import AgentRun, AgentRunStatus
+        from src.execution.infrastructure.repositories import ExecutionRepository
 
         run = AgentRun.start(
             agent_id=uuid.uuid4(),
@@ -453,8 +451,8 @@ class TestGetAgentRunService:
         ``AgentRunNotFound`` (404), not the entity itself.
         """
         from src.agents.domain.exceptions import AgentRunNotFound
-        from src.execution.infrastructure.repositories import ExecutionRepository
         from src.execution.domain.entities import AgentRun
+        from src.execution.infrastructure.repositories import ExecutionRepository
 
         run = AgentRun.start(
             agent_id=uuid.uuid4(),

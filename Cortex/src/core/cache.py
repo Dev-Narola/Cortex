@@ -1,22 +1,39 @@
+"""JSON cache in Redis. Best effort: when Redis fails, reads miss, writes do nothing."""
+
 import json
-from typing import Any, Optional
+import logging
+from typing import Any
 
 from src.core.redis_client import get_redis
 
+logger = logging.getLogger(__name__)
 
-async def get_cache(key: str) -> Optional[Any]:
-    """Retrieve and deserialize a JSON value from Redis."""
-    redis = await get_redis()
-    val = await redis.get(key)
-    if val:
-        return json.loads(val)
-    return None
+
+async def get_cache(key: str) -> Any | None:
+    try:
+        redis = await get_redis()
+        value = await redis.get(key)
+        return json.loads(value) if value else None
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Cache read failed: %s", exc)
+        return None
 
 
 async def set_cache(key: str, value: Any, ttl_seconds: int = 60) -> None:
-    """Serialize and store a value in Redis with a TTL."""
-    redis = await get_redis()
-    await redis.set(key, json.dumps(value), ex=ttl_seconds)
+    try:
+        redis = await get_redis()
+        await redis.set(key, json.dumps(value), ex=ttl_seconds)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Cache write failed: %s", exc)
+
+
+async def invalidate_cache(key: str) -> None:
+    """A failure leaves the old value until its TTL ends."""
+    try:
+        redis = await get_redis()
+        await redis.delete(key)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Cache delete failed: %s", exc)
 
 
 def _search_version_key(tenant_id) -> str:
@@ -25,11 +42,7 @@ def _search_version_key(tenant_id) -> str:
 
 async def get_search_version(tenant_id) -> int:
     """Per-tenant search-cache generation (0 if Redis is unavailable)."""
-    try:
-        redis = await get_redis()
-        return int(await redis.get(_search_version_key(tenant_id)) or 0)
-    except Exception:  # noqa: BLE001 - cache is best-effort
-        return 0
+    return int(await get_cache(_search_version_key(tenant_id)) or 0)
 
 
 async def bump_search_version(tenant_id) -> None:
@@ -37,11 +50,5 @@ async def bump_search_version(tenant_id) -> None:
     try:
         redis = await get_redis()
         await redis.incr(_search_version_key(tenant_id))
-    except Exception:  # noqa: BLE001 - worst case: results stay cached until TTL
-        pass
-
-
-async def invalidate_cache(key: str) -> None:
-    """Delete a key from Redis."""
-    redis = await get_redis()
-    await redis.delete(key)
+    except Exception as exc:  # noqa: BLE001 - results stay cached until their TTL
+        logger.warning("Search cache reset failed: %s", exc)

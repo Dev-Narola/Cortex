@@ -5,6 +5,8 @@ tenant's data, under test). Real HTTP route, real auth, in-memory SQLite.
 
 from __future__ import annotations
 
+from unittest.mock import AsyncMock
+
 import pytest
 from fastapi import Depends
 
@@ -71,19 +73,19 @@ def two_tenants(api):
 def test_get_document_is_tenant_scoped(api, two_tenants):
     status, body = _call(api, two_tenants["alpha_key"], "get_document",
                          {"document_id": two_tenants["doc_id"]})
-    assert status == 200 and body["result"]["document"]["title"] == "secret.txt"
+    assert status == 200 and body["result"]["structuredContent"]["document"]["title"] == "secret.txt"
 
     status, body = _call(api, two_tenants["beta_key"], "get_document",
                          {"document_id": two_tenants["doc_id"]})
-    assert body.get("result") is None and "error" in body
+    assert body["result"]["isError"] is True
     assert "secret" not in str(body)
 
 
 def test_list_documents_never_shows_other_tenants(api, two_tenants):
     _, body = _call(api, two_tenants["beta_key"], "list_documents", {})
-    assert body["result"]["documents"] == []
+    assert body["result"]["structuredContent"]["documents"] == []
     _, body = _call(api, two_tenants["alpha_key"], "list_documents", {})
-    assert [d["id"] for d in body["result"]["documents"]] == [two_tenants["doc_id"]]
+    assert [d["id"] for d in body["result"]["structuredContent"]["documents"]] == [two_tenants["doc_id"]]
 
 
 def test_mcp_rejects_keys_without_read_scope_and_unknown_keys(api):
@@ -98,3 +100,16 @@ def test_read_only_key_cannot_upload(api, two_tenants):
     _, body = _call(api, two_tenants["alpha_key"], "upload_document",
                     {"title": "x", "content": "y"})
     assert "error" in body
+
+
+def test_an_upload_through_mcp_is_audited_with_its_key(api, monkeypatch):
+    monkeypatch.setattr("src.ingestion.infrastructure.s3_storage.get_s3_storage", LocalStorage)
+    monkeypatch.setattr("src.ingestion.infrastructure.queue.arq_queue", AsyncMock())
+    owner = _register_and_get_token(api, slug="alpha", email="a@x.com")
+    key = _key(api, owner, ["documents:read", "documents:write"])
+    _, body = _call(api, key, "upload_document", {"title": "Notes", "content": "text"})
+    document_id = body["result"]["structuredContent"]["document_id"]
+
+    log = api.get("/api/v1/audit-log", headers={"Authorization": f"Bearer {owner}"}).json()["items"]
+    (event,) = [e for e in log if e["action"] == "document_created"]
+    assert event["resource_id"] == document_id and event["actor_api_key_id"]

@@ -1,22 +1,7 @@
-"""
-Audit log REST surface (admin / owner).
+"""REST API of the audit log, read-only and for owners and admins.
 
-V4 Phase 15 — ``GET /audit-log``.
-
-* Restricted to ``owner`` and ``admin`` roles (the
-  ``member`` and ``viewer`` roles cannot see the
-  tenant's full audit history).
-* Tenant-scoped at the repository layer (the route
-  resolves the tenant from the authenticated user,
-  never from a query parameter; cross-tenant audit
-  access is impossible by construction).
-* Keyset-paginated by ``(created_at desc, id desc)``
-  using an opaque base64 cursor, matching the
-  ``GET /usage/events`` pattern.
-
-Append-only enforcement is at the repository level —
-this route does not expose ``update()`` or ``delete()``
-on the audit table.
+The tenant comes from the login token, never from a parameter, so nobody can
+read another tenant's log.
 """
 
 from __future__ import annotations
@@ -31,16 +16,10 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from src.core.dependencies import get_current_user, get_db
-from src.observability.application.audit_service import AuditService
+from src.core.dependencies import get_db, require_admin
 from src.observability.infrastructure.repositories import AuditSqlRepository
-from src.shared.exceptions import UnauthorizedException
-
 
 router = APIRouter(tags=["audit"])
-
-
-# --- schemas ----------------------------------------------------------------
 
 
 class AuditEventSchema(BaseModel):
@@ -59,13 +38,6 @@ class AuditEventSchema(BaseModel):
 class AuditEventListResponse(BaseModel):
     items: list[AuditEventSchema]
     next_cursor: str | None = None
-
-
-# --- helpers ---------------------------------------------------------------
-
-
-def _build_service(db: Session) -> AuditService:
-    return AuditService(repository=AuditSqlRepository(db))
 
 
 def _encode_cursor(created_at: datetime, row_id: uuid.UUID) -> str:
@@ -106,9 +78,6 @@ def _event_to_schema(e: Any) -> AuditEventSchema:
     )
 
 
-# --- routes ----------------------------------------------------------------
-
-
 @router.get(
     "/audit-log",
     response_model=AuditEventListResponse,
@@ -122,35 +91,19 @@ def list_audit_log(
     end_date: datetime | None = Query(default=None),
     limit: int = Query(50, ge=1, le=500),
     cursor: str | None = Query(default=None),
-    user_tenant: tuple[Any, Any] = Depends(get_current_user),
+    user_tenant: tuple[Any, Any] = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> AuditEventListResponse:
     """
-    Return the tenant's audit log, newest first.
+    Return the workspace's audit log, newest first. Owners and admins only.
 
-    Restricted to ``owner`` / ``admin`` roles. A
-    ``member`` or ``viewer`` sees a 403.
-
-    Tenant isolation: the route resolves the tenant
-    from the authenticated user's JWT (never from a
-    query parameter); a Tenant A admin *cannot* see
-    Tenant B's audit log because Tenant B's tenant id
-    is not in their JWT.
+    To get the next page, send `next_cursor` as `cursor`.
     """
-    from src.identity.domain.entities import Role
+    _, tenant = user_tenant
 
-    user, tenant = user_tenant
-    if not user.role.can_act_as(Role.ADMIN):
-        raise UnauthorizedException(
-            message="Listing audit log requires admin or owner role.",
-            code=403,
-            data={"required_role": Role.ADMIN.value},
-        )
-
-    service = _build_service(db)
     decoded = _decode_cursor(cursor)
-    events = service.list_for_tenant(
-        tenant_id=tenant.id,
+    events = AuditSqlRepository(db).list_for_tenant(
+        tenant.id,
         actor_user_id=actor_user_id,
         action=action,
         resource_type=resource_type,

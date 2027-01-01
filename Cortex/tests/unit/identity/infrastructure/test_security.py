@@ -8,6 +8,7 @@ from datetime import timedelta
 
 import pytest
 
+from src.core.config import settings
 from src.identity.infrastructure.security import (
     JWT_ALGORITHM,
     JWT_AUDIENCE,
@@ -19,7 +20,6 @@ from src.identity.infrastructure.security import (
     hash_api_key,
     hash_password,
     jwt_default_expiry,
-    verify_api_key,
     verify_password,
 )
 from src.shared.exceptions import UnauthorizedException, ValidationException
@@ -174,7 +174,7 @@ def test_extra_claims_cannot_override_security_fields():
     # attempted `iss` override fails to decode.
     import jwt as pyjwt
 
-    from src.identity.infrastructure.security import JWT_ALGORITHM, _secret
+    from src.identity.infrastructure.security import JWT_ALGORITHM
 
     forged = pyjwt.encode(
         {
@@ -185,7 +185,7 @@ def test_extra_claims_cannot_override_security_fields():
             "iat": 0,
             "exp": 9_999_999_999,
         },
-        _secret(),
+        settings.SECRET_KEY,
         algorithm=JWT_ALGORITHM,
     )
     with pytest.raises(UnauthorizedException):
@@ -208,19 +208,12 @@ def test_generate_api_key_produces_unique_values():
     assert len(keys) == 50
 
 
-def test_hash_and_verify_api_key():
-    raw = generate_api_key()
-    h = hash_api_key(raw)
-    assert h != raw
-    assert h.startswith("$2")
-    assert verify_api_key(raw, h) is True
-    assert verify_api_key("ctx_wrong", h) is False
-
-
 def test_hash_api_key_rejects_empty():
     with pytest.raises(ValidationException):
         hash_api_key("")
 
 
-def test_verify_api_key_returns_false_for_malformed_hash():
-    assert verify_api_key("ctx_anything", "not-a-hash") is False
+def test_password_longer_than_bcrypt_reads_is_refused():
+    with pytest.raises(ValidationException):
+        hash_password("é" * 37)  # 74 bytes
+    assert verify_password("x" * 73, hash_password("x" * 72)) is False

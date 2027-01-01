@@ -1,21 +1,6 @@
-"""
-SQLAlchemy ORM models for the identity bounded context.
+"""Tables of the identity context.
 
-These models are the persistence-layer representation of the domain
-entities in `domain/entities.py`. They live here (not in the domain
-layer) so the domain stays free of SQLAlchemy imports.
-
-The model classes intentionally use generic SQLAlchemy types (Uuid,
-JSON, etc.) so the same schema works against both PostgreSQL (the
-production target) and SQLite (the in-process test database). On
-PostgreSQL, `Uuid` becomes a native UUID column and `JSON` becomes
-JSONB-equivalent.
-
-Table layout follows `Docs/database.md`:
-
-* `tenants`         — root of every tenant-scoped row
-* `users`           — belongs to a tenant; unique email per tenant
-* `api_keys`        — belongs to a tenant; only the bcrypt hash is stored
+The column types are generic (``Uuid``, ``JSON``), so the tests can use SQLite.
 """
 
 from __future__ import annotations
@@ -40,21 +25,15 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.core.database import Base
 
-# ---------------------------------------------------------------------------
-# TenantModel
-# ---------------------------------------------------------------------------
-
 
 class TenantModel(Base):
-    """ORM mapping for the `tenants` table."""
-
     __tablename__ = "tenants"
 
     id: Mapped[uuid.UUID] = mapped_column(
         SAUuid(as_uuid=True), primary_key=True, default=uuid.uuid4
     )
     name: Mapped[str] = mapped_column(String(255), nullable=False)
-    slug: Mapped[str] = mapped_column(String(63), nullable=False, unique=True)
+    slug: Mapped[str] = mapped_column(String(63), nullable=False)
     plan: Mapped[str] = mapped_column(String(32), nullable=False, default="free")
     settings: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
@@ -80,14 +59,7 @@ class TenantModel(Base):
         return f"TenantModel(id={self.id!r}, slug={self.slug!r})"
 
 
-# ---------------------------------------------------------------------------
-# UserModel
-# ---------------------------------------------------------------------------
-
-
 class UserModel(Base):
-    """ORM mapping for the `users` table."""
-
     __tablename__ = "users"
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -112,20 +84,14 @@ class UserModel(Base):
     __table_args__ = (
         UniqueConstraint("tenant_id", "email", name="uq_users_tenant_email"),
         Index("ix_users_tenant_id", "tenant_id"),
+        Index("ix_users_email", "email"),
     )
 
     def __repr__(self) -> str:  # pragma: no cover - debug helper
         return f"UserModel(id={self.id!r}, email={self.email!r})"
 
 
-# ---------------------------------------------------------------------------
-# ApiKeyModel
-# ---------------------------------------------------------------------------
-
-
 class ApiKeyModel(Base):
-    """ORM mapping for the `api_keys` table."""
-
     __tablename__ = "api_keys"
 
     id: Mapped[uuid.UUID] = mapped_column(

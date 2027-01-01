@@ -1,17 +1,19 @@
 import uuid
-from datetime import datetime, timezone
-import pytest
+from datetime import UTC, datetime
+
 from sqlalchemy.orm import Session
-from src.ingestion.infrastructure.models import EMBEDDING_DIM, DocumentChunkModel, DocumentModel
+
 from src.identity.infrastructure.models import TenantModel, UserModel
+from src.ingestion.infrastructure.models import EMBEDDING_DIM, DocumentChunkModel, DocumentModel
+
 
 def test_document_chunk_model_vector_columns(db_session: Session):
     tenant = TenantModel(
         id=uuid.uuid4(),
         name="Test Tenant",
         slug="test-tenant",
-        created_at=datetime.now(timezone.utc),
-        updated_at=datetime.now(timezone.utc),
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
     )
     db_session.add(tenant)
     
@@ -20,8 +22,8 @@ def test_document_chunk_model_vector_columns(db_session: Session):
         tenant_id=tenant.id,
         email="test@example.com",
         password_hash="hash",
-        created_at=datetime.now(timezone.utc),
-        updated_at=datetime.now(timezone.utc),
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
     )
     db_session.add(user)
     db_session.flush()
@@ -35,7 +37,7 @@ def test_document_chunk_model_vector_columns(db_session: Session):
         status="indexed",
         mime_type="application/pdf",
         storage_uri="s3://test/test.pdf",
-        created_at=datetime.now(timezone.utc),
+        created_at=datetime.now(UTC),
     )
     db_session.add(document)
     db_session.flush()
@@ -48,7 +50,7 @@ def test_document_chunk_model_vector_columns(db_session: Session):
         chunk_index=0,
         token_count=5,
         chunk_metadata={"test": "data"},
-        created_at=datetime.now(timezone.utc),
+        created_at=datetime.now(UTC),
         embedding_model="nvidia/nemotron-3-embed-1b",
         embedding_version="1",
         embedding=[0.1] * EMBEDDING_DIM,

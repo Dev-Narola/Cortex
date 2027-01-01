@@ -1,40 +1,35 @@
-"""
-Ingestion pipeline task — V2.
+"""Background tasks that turn a stored file into searchable chunks.
 
-The task receives only (document_id, tenant_id) — never the file bytes.
+``ingest_document_task`` parses and chunks a document, then queues
+``embed_chunks_task``. The tasks receive ids, never the file. Each can safely run
+again: chunks are replaced as a whole, and embedding goes on where it stopped.
 
-Pipeline:
-    pending → parsing → chunking → indexed
-                ↓           ↓           ↓
-              failed      failed     (done)
-
-Idempotency:
-    Chunks are replaced atomically (delete-then-insert) so retrying a
-    partially-completed job never produces duplicate chunks.
-
-Retry:
-    TransientWorkerErrors are re-raised so Arq retries with backoff.
-    PermanentWorkerErrors write a failed status and return immediately.
+Arq retries a job only when it raises ``Retry``: see ``_fail_or_retry``.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import random
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
-from src.ingestion.application.chunking import ChunkingConfig
+from arq import Retry
+
+from src.core.cache import bump_search_version, invalidate_cache
+from src.core.config import settings
+from src.ingestion.application.chunking import ChunkingConfig, chunk_text
 from src.ingestion.domain.entities import Chunk, DocumentStatus
+from src.ingestion.infrastructure.status_events import publish_status
 from src.ingestion.workers.dependencies import (
     ChunkRepository,
     DocumentRepository,
     ProcessingAttemptRepository,
-    get_chunker,
     get_db_session,
+    get_embedding_provider,
     get_storage,
     parser_registry,
-    get_embedding_provider,
 )
 from src.ingestion.workers.errors import (
     ChunkingError,
@@ -42,29 +37,25 @@ from src.ingestion.workers.errors import (
     PermanentWorkerError,
     StorageError,
     TransientWorkerError,
+    WorkerError,
 )
-from src.core.cache import bump_search_version, invalidate_cache
-from src.ingestion.infrastructure.status_events import publish_status
-from src.core.config import settings
 
 logger = logging.getLogger(__name__)
 
-# Default chunking config for V2.
-_DEFAULT_CHUNKING_CONFIG = ChunkingConfig(
-    strategy="structure_aware",
-    chunk_size=1000,
-    overlap=150,
-)
+# Also used by scripts/run_evals.py, so evals chunk exactly like production.
+DEFAULT_CHUNKING_CONFIG = ChunkingConfig(chunk_size=1000, overlap=150)
 
-# Retry backoff parameters
 _BACKOFF_BASE_SECONDS: float = 5.0
-_BACKOFF_MAX_SECONDS: float = 300.0  # 5 minutes cap
+_BACKOFF_MAX_SECONDS: float = 300.0
+
+# All tries together take at most 40 minutes.
+# shortcut: a document that waits longer than this in a full queue also fails, raise it then.
+_STUCK_AFTER = timedelta(hours=2)
 
 
 def _backoff_seconds(attempt: int) -> float:
     """Exponential backoff with jitter: base * 2^attempt ± 10%."""
-    delay = _BACKOFF_BASE_SECONDS * (2 ** attempt)
-    delay = min(delay, _BACKOFF_MAX_SECONDS)
+    delay = min(_BACKOFF_BASE_SECONDS * 2.0**attempt, _BACKOFF_MAX_SECONDS)
     jitter = delay * 0.1 * random.uniform(-1, 1)
     return max(1.0, delay + jitter)
 
@@ -78,25 +69,74 @@ async def _status_changed(ten_id, doc_id, status: DocumentStatus) -> None:
         logger.warning("ingestion.status_publish_failed doc=%s error=%s", doc_id, exc)
 
 
+def _time_limit() -> asyncio.Timeout:
+    """End just before arq's own timeout, which would drop the job without a retry."""
+    return asyncio.timeout(max(1, settings.ARQ_JOB_TIMEOUT_SECONDS - 15))
+
+
+async def _enqueue_embedding(ctx: dict, *, document_id: str, tenant_id: str) -> None:
+    if "redis" in ctx:
+        await ctx["redis"].enqueue_job(
+            "embed_chunks_task", document_id=document_id, tenant_id=tenant_id
+        )
+
+
+async def _fail_or_retry(
+    exc: Exception,
+    *,
+    session,
+    doc_id: uuid.UUID,
+    ten_id: uuid.UUID,
+    attempt_id: uuid.UUID | None,
+    attempt_number: int,
+) -> dict:
+    """Record the failed attempt; raise ``Retry``, or mark the document failed."""
+    session.rollback()
+    code = exc.error_code if isinstance(exc, WorkerError) else "UNEXPECTED_ERROR"
+    message = str(exc) or type(exc).__name__
+    final = isinstance(exc, PermanentWorkerError) or attempt_number >= settings.ARQ_MAX_TRIES
+    logger.log(
+        logging.ERROR if final else logging.WARNING,
+        "Document %s failed (attempt %d, %s): %s",
+        doc_id,
+        attempt_number,
+        "giving up" if final else "will retry",
+        message,
+        exc_info=exc if not isinstance(exc, WorkerError) else None,
+    )
+    try:
+        if attempt_id:
+            ProcessingAttemptRepository(session).fail(
+                attempt_id, error_code=code, error_message=message[:1024]
+            )
+        if final:
+            _mark_failed_permanent(
+                doc_repo=DocumentRepository(session),
+                session=session,
+                doc_id=doc_id,
+                ten_id=ten_id,
+                error_message=message,
+            )
+        session.commit()
+    except Exception:
+        # The database itself may be what failed; the retry below still happens.
+        logger.exception("Could not record the failure of document %s", doc_id)
+        session.rollback()
+    if not final:
+        raise Retry(defer=_backoff_seconds(attempt_number)) from exc
+    await _status_changed(ten_id, doc_id, DocumentStatus.FAILED)
+    return {"status": "failed", "reason": code, "message": message}
+
+
 async def ingest_document_task(
     ctx: dict,
     *,
     document_id: str,
     tenant_id: str,
 ) -> dict:
-    """
-    Arq background task: parse, chunk, and persist a document.
+    """Parse and chunk a stored document, then queue its embedding.
 
-    Args:
-        ctx:         Arq worker context (includes ``job_try`` for retry count).
-        document_id: String-serialised UUID of the document to process.
-        tenant_id:   String-serialised UUID of the owning tenant.
-
-    Returns:
-        A dict with the final status and chunk count.
-
-    Raises:
-        TransientWorkerError: re-raised so Arq schedules a retry with backoff.
+    Raises ``Retry`` after a temporary failure, while there are tries left.
     """
     doc_id = uuid.UUID(document_id)
     ten_id = uuid.UUID(tenant_id)
@@ -110,9 +150,6 @@ async def ingest_document_task(
         chunk_repo = ChunkRepository(session)
         attempt_repo = ProcessingAttemptRepository(session)
 
-        # ------------------------------------------------------------------
-        # 1. Load document and validate it can be processed
-        # ------------------------------------------------------------------
         document = doc_repo.get_by_id(doc_id, tenant_id=ten_id)
         if document is None:
             logger.error("Document %s not found for tenant %s", doc_id, ten_id)
@@ -125,36 +162,27 @@ async def ingest_document_task(
         resumable = {DocumentStatus.PENDING, DocumentStatus.FAILED}
         if attempt_number > 1:
             resumable |= {DocumentStatus.PARSING, DocumentStatus.CHUNKING}
+            # The last try committed the chunks but died before queueing the next step.
+            if document.status == DocumentStatus.EMBEDDING:
+                await _enqueue_embedding(ctx, document_id=document_id, tenant_id=tenant_id)
+                return {"status": "embedding", "document_id": document_id}
         if document.status not in resumable:
             logger.warning(
                 "Document %s is already in status %s; skipping.",
                 doc_id,
                 document.status,
             )
-            return {"status": "skipped", "reason": str(document.status)}
+            return {"status": "skipped", "reason": document.status.value}
 
         if not document.storage_uri:
-            _mark_failed_permanent(
-                doc_repo=doc_repo,
-                session=session,
-                doc_id=doc_id,
-                ten_id=ten_id,
-                error_message="Document has no storage_uri.",
-            )
-            return {"status": "failed", "reason": "no_storage_uri"}
+            raise PermanentWorkerError("The file was never stored. Upload it again.")
 
-        # ------------------------------------------------------------------
-        # 2. Open attempt record
-        # ------------------------------------------------------------------
         attempt_id = attempt_repo.start(
             doc_id, tenant_id=ten_id, attempt_number=attempt_number
         )
         session.commit()
 
-        # ------------------------------------------------------------------
-        # 3. Claim the document (pending/failed -> parsing) atomically, so two
-        #    jobs for one document cannot both run the pipeline.
-        # ------------------------------------------------------------------
+        # One UPDATE claims the document, so two jobs cannot both process it.
         if not doc_repo.claim(
             doc_id, tenant_id=ten_id, from_statuses=resumable, to_status=DocumentStatus.PARSING
         ):
@@ -164,64 +192,52 @@ async def ingest_document_task(
         await _status_changed(ten_id, doc_id, DocumentStatus.PARSING)
         logger.info("Document %s → parsing (attempt %d)", doc_id, attempt_number)
 
-        # ------------------------------------------------------------------
-        # 4. Download raw bytes from storage
-        # ------------------------------------------------------------------
         try:
             storage = get_storage()
-            file_bytes = storage.download(document.storage_uri)
+            # Threads keep the event loop (other jobs, health record) running.
+            file_bytes = await asyncio.to_thread(storage.download, document.storage_uri)
         except Exception as exc:
             raise StorageError(
                 f"Failed to download {document.storage_uri!r}: {exc}", original=exc
             ) from exc
 
-        # ------------------------------------------------------------------
-        # 5. Parse
-        # ------------------------------------------------------------------
         try:
             parser = parser_registry.get(document.mime_type)
-            parsed = parser.parse(doc_id, file_bytes, document.mime_type)
-        except ValueError as exc:
-            # Unknown MIME type — permanent failure
-            raise ParserError(
-                f"No parser for MIME type {document.mime_type!r}: {exc}", original=exc
-            ) from exc
+            async with _time_limit():
+                parsed = await asyncio.to_thread(
+                    parser.parse, doc_id, file_bytes, document.mime_type
+                )
+        except TimeoutError as exc:
+            raise ParserError("Reading the file took too long.", original=exc) from exc
         except Exception as exc:
-            raise ParserError(
-                f"Failed to parse document {doc_id}: {exc}", original=exc
-            ) from exc
+            raise ParserError(f"Could not read the file: {exc}", original=exc) from exc
+        # Postgres refuses NUL, and half a surrogate pair from a PDF's font table.
+        text = (
+            parsed.text.replace("\x00", "")
+            .encode("utf-16", "surrogatepass")
+            .decode("utf-16", "replace")
+        )
+        if not text.strip():
+            raise ParserError("No text found. A scanned or image-only file needs OCR first.")
 
-        # ------------------------------------------------------------------
-        # 6. Mark CHUNKING
-        # ------------------------------------------------------------------
         doc_repo.update_status(doc_id, tenant_id=ten_id, status=DocumentStatus.CHUNKING)
         session.commit()
         await _status_changed(ten_id, doc_id, DocumentStatus.CHUNKING)
         logger.info("Document %s → chunking", doc_id)
 
-        # ------------------------------------------------------------------
-        # 7. Chunk
-        # ------------------------------------------------------------------
         try:
-            config = _DEFAULT_CHUNKING_CONFIG
-            chunker = get_chunker(config)
-            raw_chunks = chunker.chunk(
-                parsed.text,
-                config,
-                initial_metadata={
-                    **parsed.metadata,
-                    "source": str(document.storage_uri),
-                    "document_version": document.version,
-                },
-            )
+            async with _time_limit():
+                raw_chunks = await asyncio.to_thread(
+                    chunk_text,
+                    text,
+                    DEFAULT_CHUNKING_CONFIG,
+                    {**parsed.metadata, "document_version": document.version},
+                )
         except Exception as exc:
             raise ChunkingError(
                 f"Failed to chunk document {doc_id}: {exc}", original=exc
             ) from exc
 
-        # ------------------------------------------------------------------
-        # 8. Persist chunks (delete-then-insert for idempotency)
-        # ------------------------------------------------------------------
         now = datetime.now(UTC)
         domain_chunks = [
             Chunk(
@@ -241,22 +257,12 @@ async def ingest_document_task(
         )
         logger.info("Document %s: persisted %d chunks", doc_id, inserted)
 
-        # ------------------------------------------------------------------
-        # 9. Mark EMBEDDING and enqueue embedding task
-        # ------------------------------------------------------------------
         doc_repo.update_status(doc_id, tenant_id=ten_id, status=DocumentStatus.EMBEDDING)
         attempt_repo.succeed(attempt_id)
         session.commit()
         await _status_changed(ten_id, doc_id, DocumentStatus.EMBEDDING)
         logger.info("Document %s → embedding", doc_id)
-        
-        # Enqueue the next pipeline step
-        if "redis" in ctx:
-            await ctx["redis"].enqueue_job(
-                "embed_chunks_task",
-                document_id=document_id,
-                tenant_id=tenant_id,
-            )
+        await _enqueue_embedding(ctx, document_id=document_id, tenant_id=tenant_id)
 
         return {
             "status": "embedding",
@@ -264,74 +270,15 @@ async def ingest_document_task(
             "chunk_count": inserted,
         }
 
-    except PermanentWorkerError as exc:
-        session.rollback()
-        logger.error("Permanent failure for document %s: %s", doc_id, exc)
-        _mark_failed_permanent(
-            doc_repo=doc_repo,
+    except Exception as exc:  # noqa: BLE001 - classified in one place
+        return await _fail_or_retry(
+            exc,
             session=session,
             doc_id=doc_id,
             ten_id=ten_id,
-            error_message=str(exc),
+            attempt_id=attempt_id,
+            attempt_number=attempt_number,
         )
-        if attempt_id:
-            attempt_repo.fail(
-                attempt_id,
-                error_code=exc.error_code,
-                error_message=str(exc),
-            )
-            session.commit()
-        await _status_changed(ten_id, doc_id, DocumentStatus.FAILED)
-        return {"status": "failed", "reason": exc.error_code, "message": str(exc)}
-
-    except TransientWorkerError as exc:
-        session.rollback()
-        backoff = _backoff_seconds(attempt_number)
-        logger.warning(
-            "Transient failure for document %s (attempt %d), retrying in %.1fs: %s",
-            doc_id,
-            attempt_number,
-            backoff,
-            exc,
-        )
-        try:
-            doc_repo.update_status(doc_id, tenant_id=ten_id, status=DocumentStatus.FAILED)
-            if attempt_id:
-                attempt_repo.fail(
-                    attempt_id,
-                    error_code=exc.error_code,
-                    error_message=str(exc),
-                )
-            session.commit()
-            await _status_changed(ten_id, doc_id, DocumentStatus.FAILED)
-        except Exception:
-            logger.exception("Failed to record transient failure for document %s", doc_id)
-
-        # Re-raise so Arq schedules the next retry
-        raise
-
-    except Exception as exc:
-        session.rollback()
-        logger.exception("Unexpected error processing document %s: %s", doc_id, exc)
-        try:
-            _mark_failed_permanent(
-                doc_repo=doc_repo,
-                session=session,
-                doc_id=doc_id,
-                ten_id=ten_id,
-                error_message=f"Unexpected error: {exc}",
-            )
-            if attempt_id:
-                attempt_repo.fail(
-                    attempt_id,
-                    error_code="UNEXPECTED_ERROR",
-                    error_message=str(exc)[:1024],
-                )
-            session.commit()
-            await _status_changed(ten_id, doc_id, DocumentStatus.FAILED)
-        except Exception:
-            logger.exception("Failed to mark document %s as failed", doc_id)
-        return {"status": "failed", "reason": "unexpected_error"}
 
     finally:
         session.close()
@@ -345,7 +292,7 @@ def _mark_failed_permanent(
     ten_id: uuid.UUID,
     error_message: str,
 ) -> None:
-    """Update status to FAILED and stamp last_error, then commit."""
+    """Set the status to failed and store the error. The caller commits."""
     from sqlalchemy import update
 
     from src.ingestion.infrastructure.models import DocumentModel
@@ -363,15 +310,40 @@ def _mark_failed_permanent(
     )
     session.flush()
 
+
+async def fail_stuck_documents(ctx: dict) -> int:
+    """Cron: a job that was killed cannot report it, so its document would stay
+    in progress for ever. Mark it failed, which offers Retry in the UI."""
+    session = get_db_session()
+    try:
+        stuck = DocumentRepository(session).list_stuck(
+            older_than=datetime.now(UTC) - _STUCK_AFTER
+        )
+        for document in stuck:
+            _mark_failed_permanent(
+                doc_repo=DocumentRepository(session),
+                session=session,
+                doc_id=document.id,
+                ten_id=document.tenant_id,
+                error_message="Processing stopped unexpectedly. Retry the document.",
+            )
+        session.commit()
+        for document in stuck:
+            logger.error("Document %s was stuck and is now failed", document.id)
+            await _status_changed(document.tenant_id, document.id, DocumentStatus.FAILED)
+        return len(stuck)
+    finally:
+        session.close()
+
+
 async def embed_chunks_task(
     ctx: dict,
     *,
     document_id: str,
     tenant_id: str,
 ) -> dict:
-    from src.embedding.application.services import EmbedDocumentChunksService
     from src.embedding.domain.errors import PermanentEmbeddingError, TransientEmbeddingError
-    from arq import Retry
+    from src.ingestion.application.embed_chunks import EmbedDocumentChunksService
 
     doc_id = uuid.UUID(document_id)
     ten_id = uuid.UUID(tenant_id)
@@ -379,7 +351,7 @@ async def embed_chunks_task(
 
     session = get_db_session()
     attempt_id: uuid.UUID | None = None
-    
+
     try:
         doc_repo = DocumentRepository(session)
         chunk_repo = ChunkRepository(session)
@@ -388,14 +360,14 @@ async def embed_chunks_task(
         document = doc_repo.get_by_id(doc_id, tenant_id=ten_id)
         if not document:
             return {"status": "not_found"}
-        
+
         if document.status != DocumentStatus.EMBEDDING:
             logger.warning(
                 "Document %s is already in status %s; skipping.",
                 doc_id,
                 document.status,
             )
-            return {"status": "skipped", "reason": str(document.status)}
+            return {"status": "skipped", "reason": document.status.value}
 
         attempt_id = attempt_repo.start(
             doc_id, tenant_id=ten_id, attempt_number=attempt_number
@@ -408,18 +380,20 @@ async def embed_chunks_task(
         service = EmbedDocumentChunksService(
             provider, chunk_repo, billable=recorder_for_session(session)
         )
-        
+
         try:
-            embedded_count = await service.embed_document(doc_id, tenant_id=ten_id)
-        except TransientEmbeddingError as exc:
-            raise TransientWorkerError(str(exc), original=exc) from exc
+            async with _time_limit():
+                embedded_count = await service.embed_document(doc_id, tenant_id=ten_id)
+        except (TransientEmbeddingError, TimeoutError) as exc:
+            raise TransientWorkerError(
+                str(exc) or "Embedding timed out.", original=exc
+            ) from exc
         except PermanentEmbeddingError as exc:
             raise PermanentWorkerError(
                 message=str(exc),
                 original=exc
             ) from exc
 
-        # Mark INDEXED
         doc_repo.update_status(doc_id, tenant_id=ten_id, status=DocumentStatus.INDEXED)
         attempt_repo.succeed(attempt_id)
         session.commit()
@@ -427,23 +401,11 @@ async def embed_chunks_task(
         await bump_search_version(ten_id)  # cached results now miss this document
         logger.info("Document %s → indexed ✓", doc_id)
 
-        # V7 — fan out to the graph extraction worker.
-        # The enqueue is best-effort: a failure to
-        # enqueue (Redis transient outage) does not
-        # roll back the document indexing. Operators
-        # can backfill the extraction by re-enqueuing
-        # from the admin tool. The graph worker is
-        # its own process; see
-        # ``src.knowledge_graph.infrastructure.worker``.
+        # Best effort: without its graph data the document is still searchable.
         if "redis" in ctx:
             try:
-                from src.knowledge_graph.infrastructure.workers import (
-                    enqueue_graph_extraction,
-                )
-                await enqueue_graph_extraction(
-                    ctx["redis"],
-                    document_id=doc_id,
-                    tenant_id=ten_id,
+                await ctx["redis"].enqueue_job(
+                    "graph_extraction_task", document_id=document_id, tenant_id=tenant_id
                 )
             except Exception as exc:  # noqa: BLE001 - enqueue is best-effort
                 logger.warning(
@@ -461,59 +423,15 @@ async def embed_chunks_task(
             "embedded_count": embedded_count
         }
 
-    except TransientWorkerError as exc:
-        session.rollback()
-        logger.warning(
-            "Transient failure embedding document %s (attempt %d). Error: %s",
-            doc_id,
-            attempt_number,
+    except Exception as exc:  # noqa: BLE001 - classified in one place
+        return await _fail_or_retry(
             exc,
-        )
-        delay = _backoff_seconds(attempt_number)
-        raise Retry(defer=delay) from exc
-
-    except PermanentWorkerError as exc:
-        session.rollback()
-        logger.error("Permanent failure embedding document %s: %s", doc_id, exc)
-        _mark_failed_permanent(
-            doc_repo=doc_repo,
             session=session,
             doc_id=doc_id,
             ten_id=ten_id,
-            error_message=str(exc),
+            attempt_id=attempt_id,
+            attempt_number=attempt_number,
         )
-        if attempt_id:
-            attempt_repo.fail(
-                attempt_id,
-                error_code=exc.error_code,
-                error_message=str(exc),
-            )
-        session.commit()
-        await _status_changed(ten_id, doc_id, DocumentStatus.FAILED)
-        return {"status": "failed", "reason": exc.error_code}
 
-    except Exception as exc:
-        session.rollback()
-        logger.exception("Unexpected error embedding document %s", doc_id)
-        if attempt_number < settings.ARQ_MAX_TRIES:
-            delay = _backoff_seconds(attempt_number)
-            raise Retry(defer=delay) from exc
-        
-        _mark_failed_permanent(
-            doc_repo=doc_repo,
-            session=session,
-            doc_id=doc_id,
-            ten_id=ten_id,
-            error_message=f"Unexpected error: {exc}",
-        )
-        if attempt_id:
-            attempt_repo.fail(
-                attempt_id,
-                error_code="UNEXPECTED_ERROR",
-                error_message=str(exc)[:1024],
-            )
-        session.commit()
-        await _status_changed(ten_id, doc_id, DocumentStatus.FAILED)
-        return {"status": "failed", "reason": "unexpected_error"}
     finally:
         session.close()

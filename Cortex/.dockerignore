@@ -53,9 +53,9 @@ evals/results/
 # The real ``.env`` is the single most common credential-leak vector
 # in a Python project. Excluding it by pattern means even a typo
 # (``docker build . -f-``) cannot include it.
-.env
-.env.*
-!.env.example
+**/.env
+**/.env.*
+!**/.env.example
 # Local secret files (SSH keys, signing material).
 *.pem
 *.key

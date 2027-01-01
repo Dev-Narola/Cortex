@@ -1,14 +1,7 @@
-"""
-Repositories for the ingestion bounded context.
+"""Maps documents to rows. The caller commits.
 
-A repository is the only place in the system that knows how domain
-entities map to ORM rows. Every query that touches tenant data is
-explicitly tenant-scoped — there is no "list all documents" call
-that omits the tenant filter. That's how the multi-tenant
-isolation guarantee is enforced at the data-access layer.
-
-All repositories accept an open `Session` and are not responsible
-for transaction boundaries; the application service is.
+Every method takes a tenant, so no caller can reach another tenant's document. The
+exception is ``list_stuck``, which only the worker uses.
 """
 
 from __future__ import annotations
@@ -20,30 +13,17 @@ from datetime import UTC, datetime
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
+from src.core.database import rows_changed
 from src.ingestion.domain.entities import (
     Document,
     DocumentStatus,
     SourceType,
 )
-from src.ingestion.infrastructure.models import DocumentModel
-from src.shared.exceptions import ValidationException
-
-# ---------------------------------------------------------------------------
-# Mapping helpers
-# ---------------------------------------------------------------------------
+from src.ingestion.infrastructure.models import DocumentModel, DocumentProcessingAttemptModel
 
 
 def _as_utc(value: datetime) -> datetime:
-    """
-    Ensure a datetime is timezone-aware UTC.
-
-    SQLite's `DateTime` columns silently drop the tzinfo on
-    round-trip, so a value written as `2026-07-21 10:00:00+00:00`
-    comes back as `2026-07-21 10:00:00` (naive). The domain layer
-    requires aware datetimes, so we re-attach UTC here. Production
-    against PostgreSQL is unaffected because the DB preserves
-    tzinfo natively.
-    """
+    """SQLite, used in tests, drops the time zone; the domain requires one."""
     if value.tzinfo is None:
         return value.replace(tzinfo=UTC)
     return value
@@ -69,9 +49,6 @@ def _document_to_model(document: Document) -> DocumentModel:
 
 
 def _model_to_document(model: DocumentModel) -> Document:
-    # Use the persistence-aware factory: the DB is the source of
-    # truth for the current state, including statuses we couldn't
-    # have arrived at from a fresh `Document.create(...)` call.
     return Document.from_persistence(
         id=model.id,
         tenant_id=model.tenant_id,
@@ -88,81 +65,21 @@ def _model_to_document(model: DocumentModel) -> Document:
     )
 
 
-# ---------------------------------------------------------------------------
-# DocumentRepository
-# ---------------------------------------------------------------------------
-
-
 class DocumentRepository:
-    """
-    Persistence-layer operations for the `documents` table.
-
-    Every read is tenant-scoped. There is no method on this class
-    that accepts a `document_id` without a `tenant_id` — the only
-    way to look up a document is to also say *whose* document it
-    is, which is exactly the multi-tenant safety rule.
-    """
-
     def __init__(self, session: Session) -> None:
         self._session = session
 
-    # ---------- writes ----------
-
     def create(self, document: Document) -> Document:
-        """Insert a new document row and return the hydrated entity."""
         model = _document_to_model(document)
         self._session.add(model)
         self._session.flush()
         return _model_to_document(model)
 
-    def update(self, document: Document) -> Document:
-        """
-        Persist changes to a document that already exists in the DB.
-
-        Tenant safety: refuses to update a document that does not
-        belong to the document's `tenant_id`. This guards against
-        the case where a domain entity was constructed with a
-        different `tenant_id` than the row in the DB.
-        """
-        model = self._session.get(DocumentModel, document.id)
-        if model is None:
-            raise ValidationException(
-                message=f"Document {document.id} does not exist.",
-                code=400,
-                data={"field": "id"},
-            )
-        if model.tenant_id != document.tenant_id:
-            raise ValidationException(
-                message="Document does not belong to the given tenant.",
-                code=400,
-                data={"field": "tenant_id"},
-            )
-        model.title = document.title
-        model.storage_uri = document.storage_uri
-        model.mime_type = document.mime_type
-        model.status = (
-            document.status.value
-            if isinstance(document.status, DocumentStatus)
-            else str(document.status)
-        )
-        model.version = document.version
-        model.source_type = (
-            document.source_type.value
-            if isinstance(document.source_type, SourceType)
-            else str(document.source_type)
-        )
-        self._session.flush()
-        return _model_to_document(model)
-
     def delete(self, document_id: uuid.UUID, *, tenant_id: uuid.UUID) -> bool:
-        """
-        Delete a document by id, scoped to a tenant.
+        """Return False if there is no such document in this tenant.
 
-        Returns `True` when a row was deleted, `False` when the
-        document does not exist *or* belongs to a different tenant.
-        The two cases are deliberately indistinguishable at the
-        API level — a "does not exist" answer should not leak
-        whether a document exists in another tenant.
+        A document of another tenant gets the same answer, so its existence stays
+        secret.
         """
         model = self._session.get(DocumentModel, document_id)
         if model is None or model.tenant_id != tenant_id:
@@ -171,17 +88,28 @@ class DocumentRepository:
         self._session.flush()
         return True
 
-    # ---------- reads ----------
+    def commit(self) -> None:
+        self._session.commit()
+
+    def list_stuck(self, *, older_than: datetime) -> list[Document]:
+        """Documents of every tenant that are in progress although their last
+        attempt began before ``older_than``."""
+        last_attempt = (
+            select(func.max(DocumentProcessingAttemptModel.started_at))
+            .where(DocumentProcessingAttemptModel.document_id == DocumentModel.id)
+            .scalar_subquery()
+        )
+        in_progress = (DocumentStatus.PARSING, DocumentStatus.CHUNKING, DocumentStatus.EMBEDDING)
+        rows = self._session.scalars(
+            select(DocumentModel).where(
+                DocumentModel.status.in_([status.value for status in in_progress]),
+                last_attempt < older_than,
+            )
+        )
+        return [_model_to_document(row) for row in rows]
 
     def get_by_id(self, document_id: uuid.UUID, *, tenant_id: uuid.UUID) -> Document | None:
-        """
-        Fetch a document by id, scoped to a tenant.
-
-        Returns `None` when the document does not exist or belongs
-        to a different tenant. There is no overload that omits
-        `tenant_id` — the repository cannot be tricked into
-        returning a cross-tenant row.
-        """
+        """Return ``None`` too if the document belongs to another tenant."""
         model = self._session.get(DocumentModel, document_id)
         if model is None or model.tenant_id != tenant_id:
             return None
@@ -195,14 +123,7 @@ class DocumentRepository:
         offset: int = 0,
         status: DocumentStatus | None = None,
     ) -> Sequence[Document]:
-        """
-        List a tenant's documents, newest first.
-
-        Always paginated: defaults to 50 rows, no upper limit
-        enforced here — that's the caller's responsibility. The
-        `(tenant_id, created_at)` index makes this query cheap
-        regardless of how many documents the tenant has.
-        """
+        """Newest first. The caller must limit the page size."""
         stmt = select(DocumentModel).where(DocumentModel.tenant_id == tenant_id)
         if status is not None:
             stmt = stmt.where(DocumentModel.status == status.value)
@@ -210,15 +131,12 @@ class DocumentRepository:
         return [_model_to_document(m) for m in self._session.execute(stmt).scalars().all()]
 
     def count(self, tenant_id: uuid.UUID, *, status: DocumentStatus | None = None) -> int:
-        """Return how many documents a tenant has (optionally in one status)."""
         stmt = select(func.count()).select_from(DocumentModel).where(
             DocumentModel.tenant_id == tenant_id
         )
         if status is not None:
             stmt = stmt.where(DocumentModel.status == status.value)
         return int(self._session.execute(stmt).scalar_one())
-
-    # ---------- targeted updates ----------
 
     def update_storage_uri(
         self,
@@ -227,14 +145,6 @@ class DocumentRepository:
         tenant_id: uuid.UUID,
         storage_uri: str,
     ) -> Document | None:
-        """
-        Set a document's `storage_uri`, scoped to a tenant.
-
-        Returns the updated document, or `None` if no such
-        document exists for the tenant. The V1 upload flow uses
-        this immediately after a successful S3 `put_object` to
-        point the document at its raw bytes.
-        """
         model = self._session.get(DocumentModel, document_id)
         if model is None or model.tenant_id != tenant_id:
             return None
@@ -248,40 +158,18 @@ class DocumentRepository:
         *,
         tenant_id: uuid.UUID,
         status: DocumentStatus | str,
-        expected_version: int | None = None,
         bump_version: bool = False,
     ) -> Document | None:
-        """
-        Set a document's `status`, scoped to a tenant.
-
-        The V1 upload flow only writes `pending` (and `failed`).
-        The V2 worker pipeline writes the other states. The
-        state-machine check still lives in the domain entity —
-        this method only enforces tenant isolation and the
-        optional optimistic-lock check.
-
-        `expected_version` is an optional optimistic-lock guard:
-        if provided, the update is a no-op when the current row
-        version does not match. The caller can detect the no-op by
-        comparing the returned `version` to `expected_version`.
-
-        `bump_version` is for reprocess: pass `True` to increment
-        the version on the same update. The state-machine still
-        has to be valid; bumping the version alone does not move
-        the document between lifecycle states.
-        """
+        """Set the status, whatever it was. ``claim`` is the safe way to take a document."""
         model = self._session.get(DocumentModel, document_id)
         if model is None or model.tenant_id != tenant_id:
             return None
-        if expected_version is not None and model.version != expected_version:
-            return _model_to_document(model)
         target_value = status.value if isinstance(status, DocumentStatus) else str(status)
         model.status = target_value
         if bump_version:
             model.version = model.version + 1
         self._session.flush()
         return _model_to_document(model)
-
 
     def claim(
         self,
@@ -293,7 +181,7 @@ class DocumentRepository:
     ) -> bool:
         """Compare-and-set the status in one UPDATE; False if another worker
         (or a finished run) already moved the document on."""
-        result = self._session.execute(
+        stmt = (
             update(DocumentModel)
             .where(
                 DocumentModel.id == document_id,
@@ -302,7 +190,7 @@ class DocumentRepository:
             )
             .values(status=to_status.value)
         )
-        return result.rowcount == 1
+        return rows_changed(self._session, stmt) == 1
 
 
 __all__ = ["DocumentRepository"]

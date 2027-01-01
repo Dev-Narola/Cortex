@@ -9,6 +9,7 @@ Create Date: 2026-07-22 10:05:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
+
 from alembic import op
 
 # revision identifiers, used by Alembic.
@@ -61,7 +62,7 @@ def upgrade() -> None:
         ["document_id", "chunk_index"],
         unique=False,
     )
-    
+
     op.create_index(
         "ix_document_chunks_tenant_document",
         "document_chunks",

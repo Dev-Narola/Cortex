@@ -13,10 +13,9 @@ import pytest
 from fastapi import Depends
 
 from src.core.database import get_db
-from src.ingestion.infrastructure.models import DocumentModel
-
 from src.identity.infrastructure.repositories import ApiKeyRepository
 from src.ingestion.application.services import CreateDocumentService
+from src.ingestion.infrastructure.models import DocumentModel
 from src.ingestion.infrastructure.storage import LocalStorage
 from src.ingestion.interface.rest.routes import (
     get_create_document_service,

@@ -1,92 +1,49 @@
-# ADR-0020: WebSocket streaming for chat
+# ADR 0020: Chat over a WebSocket
 
-**Status:** Accepted (V3)
-**Date:** 2026-07-24
+- Status: accepted
+- Date: 2026-07-24, corrected 2026-12-30
 
 ## Context
 
-The RAG answer can take 5–30 seconds to generate (the LLM
-emits tokens one at a time, and Cortex prepends a search +
-rerank + prompt build before the first token). A user
-sitting in front of a UI that doesn't update for 30 seconds
-will think the app is broken.
+An answer needs several seconds. With a normal request the user would look at an empty page all that time. The model sends its answer in small pieces, so we can show them as they come.
 
-The options:
+There are two common ways:
 
-1. **Server-Sent Events (SSE):** one-way, HTTP-based, simple.
-2. **WebSocket:** bidirectional, full-duplex, slightly more
-   plumbing.
-3. **Long polling:** simple, but holds a request open for
-   the whole generation.
+- **Server-Sent Events (SSE)**: a normal HTTP answer that stays open. Simple, but only from server to browser.
+- **WebSocket**: an open line in both directions.
 
 ## Decision
 
-Cortex uses **WebSocket** for chat, mounted at
-``/ws/conversations/{conversation_id}``.
+A WebSocket at `/ws/conversations/{conversation_id}`. The client sends:
 
-### Why WebSocket over SSE
-
-* **Bidirectional.** A future V6 agent layer will send
-  ``tool_call`` / ``interrupt`` messages from the client
-  mid-stream. SSE is one-way; we'd have to layer another
-  channel for that.
-* **Single persistent connection.** The browser doesn't
-  have to reconnect per message; auth runs once at the start
-  of the session.
-* **Native in every browser.** No polyfill, no
-  ``EventSource`` quirks.
-
-### Why WebSocket over long polling
-
-Long polling holds an HTTP request open for the duration of
-the generation. The server can't push updates without
-running a poll on a separate channel. WebSocket is the
-right tool for "server pushes many small messages over time."
-
-### The protocol
-
-A small, additive protocol defined in
-``src/conversation/interface/websocket/handlers.py``:
-
-```
-client →  {"type": "message", "content": "..."}
-server →  {"type": "message_start", "message_id": "..."}
-server →  {"type": "token", "content": "Retry"}
-server →  {"type": "token", "content": " handling"}
-server →  {"type": "citation", "citation": {...}}
-server →  {"type": "message_complete", "message_id": "..."}
+```json
+{"type": "message", "content": "What is our refund rule?"}
 ```
 
-Clients must ignore unknown envelope types so the protocol
-can grow additively.
+A question has at most 8,000 characters. The server answers with these frames:
 
-### Auth
+| Frame | Meaning |
+|---|---|
+| `message_start` | The answer begins; holds its id |
+| `token` | A piece of text |
+| `citation` | One source: document, chunk, score and a part of the text. The first one belongs to `[1]` |
+| `message_complete` | Finished |
+| `error` | A code and a text, for example `RATE_LIMITED` or `GENERATION_FAILED` |
 
-WebSockets can't easily set HTTP headers in the browser API,
-so the route accepts the JWT via either the standard
-``Authorization: Bearer ...`` header or a ``?token=...``
-query parameter. Both are validated through the same
-``_resolve_jwt_user`` path so neither is weaker than the
-other.
+When the server closes the line, the number tells why:
 
-### Tenant isolation
+| Code | Reason |
+|---|---|
+| 4400 | The message was not valid JSON, had the wrong form or was too long |
+| 4401 | Not signed in |
+| 4403 | Not allowed to use this conversation |
+| 4429 | Too many requests |
 
-The route refuses the connection (close code 4403) when the
-conversation does not belong to the authenticated user's
-tenant, or when the user is not the conversation's owner.
-There is no "share a conversation" path in V3.
+Trying again does not help for these codes, so the web app does not reconnect by itself.
 
 ## Consequences
 
-- The WebSocket route is mounted directly on the app
-  (not under ``/api/v1``) so clients can hit it with
-  ``ws://host/ws/conversations/{id}`` without an extra path
-  prefix.
-- Heartbeats (RFC 6455 ping frames) are emitted by
-  Arq/FastAPI's WebSocket implementation at the OS level;
-  no application-level keep-alive needed.
-- A failed LLM generation produces an ``error`` envelope
-  rather than closing the connection. The client can retry
-  on the same connection.
-- The route is the only consumer of the ``ws_router``; the
-  REST API does not need to know it exists.
+- **The token is in the address** (`?token=...`), because a browser cannot set headers on a WebSocket. Addresses often end up in logs. So nginx logs the path without the query, and the token lives only 30 minutes. Other clients should use the `Authorization` header.
+- Every message checks the user, the rate limit and the monthly token limit again, because a line can stay open for a long time.
+- If the line breaks, the part of the answer that was made is saved.
+- **Looking back**, SSE would have been enough. The client never needs to send anything during an answer, and SSE works with normal headers. Changing it now would bring users nothing.

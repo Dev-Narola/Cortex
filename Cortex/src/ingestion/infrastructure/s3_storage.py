@@ -1,33 +1,23 @@
-"""
-S3 implementation of the ObjectStorage interface.
-"""
+"""``ObjectStorage`` on S3 or a compatible service, such as MinIO."""
 
 from __future__ import annotations
 
+from functools import lru_cache
 from typing import BinaryIO
 
 import boto3
 from botocore.exceptions import ClientError
 
+from src.core.config import settings
 from src.ingestion.infrastructure.storage import (
+    LocalStorage,
     ObjectNotFoundError,
     ObjectStorage,
 )
-
-
-def generate_document_uri(tenant_id: str, document_id: str, filename: str) -> str:
-    """
-    Generate a tenant-scoped storage key for a document.
-    Format: tenants/{tenant_id}/documents/{document_id}/original/{filename}
-    """
-    return f"tenants/{tenant_id}/documents/{document_id}/original/{filename}"
+from src.shared.exceptions import BaseAppException
 
 
 class S3Storage(ObjectStorage):
-    """
-    AWS S3 (and S3-compatible, e.g., MinIO) implementation of ObjectStorage.
-    """
-
     def __init__(
         self,
         bucket: str,
@@ -85,9 +75,8 @@ class S3Storage(ObjectStorage):
         return f"s3://{self.bucket}/{uri}"
 
     def _resolve_key(self, uri: str) -> str:
-        """Strip the s3://bucket/ prefix from a URI if present to get the raw key."""
+        """Return the key of an ``s3://bucket/key`` URI. A bare key stays as it is."""
         if uri.startswith("s3://"):
-            # Format: s3://bucket/key...
             parts = uri.split("/", 3)
             if len(parts) >= 4:
                 return parts[3]
@@ -116,9 +105,31 @@ class S3Storage(ObjectStorage):
         key = self._resolve_key(uri)
         try:
             response = self.client.get_object(Bucket=self.bucket, Key=key)
-            return response["Body"].read()
+            body: bytes = response["Body"].read()
+            return body
         except ClientError as e:
             error_code = e.response.get("Error", {}).get("Code", "")
             if error_code == "NoSuchKey":
                 raise ObjectNotFoundError(uri=uri) from e
             raise
+
+
+@lru_cache(maxsize=1)
+def get_s3_storage() -> ObjectStorage:
+    """The document store of the API and the worker: S3 whenever a bucket is set
+    (static keys or the instance role).
+
+    The in-memory store lives in one process, so the worker can never read what
+    the API put there: tests and a look at the UI only, never production.
+    """
+    if settings.S3_BUCKET:
+        return S3Storage(
+            bucket=settings.S3_BUCKET,
+            endpoint_url=settings.S3_ENDPOINT,
+            region_name=settings.S3_REGION,
+            aws_access_key_id=settings.S3_ACCESS_KEY,
+            aws_secret_access_key=settings.S3_SECRET_KEY,
+        )
+    if settings.ENVIRONMENT.lower() == "production":
+        raise BaseAppException("Document storage is not configured.", 503)
+    return LocalStorage()

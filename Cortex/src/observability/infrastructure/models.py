@@ -1,32 +1,6 @@
-"""
-SQLAlchemy ORM models for the observability bounded context.
+"""Table of the audit log.
 
-V4 Phase 15 — the audit log table.
-
-* Single table, ``audit_log`` — matches the V3 forward
-  declaration in ``Docs/database.md``.
-* The table is **append-only** by application contract.
-  The model has no ``updated_at`` column, and the
-  repository (in :mod:`src.observability.infrastructure.repositories`)
-  exposes only ``append()`` and ``list_for_tenant()``.
-  Adding an ``UPDATE`` or ``DELETE`` would require
-  adding a method to the :class:`AuditRepository` port
-  — a deliberate (reviewable) change.
-* Indexes:
-
-  * ``(tenant_id, created_at)`` — the per-tenant audit
-    feed, newest first. The admin route's
-    ``GET /audit-log`` reads by this.
-  * ``(tenant_id, action, created_at)`` —
-    "what login failures did tenant X have in period Y?"
-  * ``(tenant_id, actor_user_id, created_at)`` —
-    "what did user Z do in tenant X?"
-
-* The CHECK constraints enforce:
-
-  * ``tenant_id NOT NULL`` — there is no global audit row.
-  * ``action IN (...)`` — closed set, defence in depth
-    against a typo leaking into the database.
+It is append-only: a database trigger rejects UPDATE, DELETE and TRUNCATE.
 """
 
 from __future__ import annotations
@@ -40,28 +14,20 @@ from sqlalchemy import (
     DateTime,
     Index,
     String,
-    types as sa_types,
 )
 from sqlalchemy import Uuid as SAUuid
+from sqlalchemy import (
+    types as sa_types,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.core.database import Base
 
-
-# Cross-dialect JSON column. SQLAlchemy's ``JSON`` type
-# renders as ``JSON`` on SQLite / MySQL and as ``JSONB`` on
-# Postgres automatically, so the model is portable
-# across the unit-test SQLite in-memory DB and the
-# production Postgres target. The application reads /
-# writes the value as a Python ``dict`` either way.
+# JSON and not JSONB, so the table also works on SQLite.
 JSONType = sa_types.JSON
 
 
-
-# Closed set of allowed actions. Mirrored in the
-# application layer (``AuditAction`` enum) and enforced
-# in the entity (``__post_init__``). The DB CHECK is
-# the last line of defence.
+# For the CHECK constraint below; a new action also needs a migration.
 _ALLOWED_ACTIONS: tuple[str, ...] = (
     "document_created",
     "document_accessed",
@@ -80,6 +46,7 @@ _ALLOWED_ACTIONS: tuple[str, ...] = (
     "conversation_created",
     "conversation_accessed",
     "conversation_deleted",
+    "conversation_renamed",
     "login_success",
     "login_failure",
     "logout",
@@ -99,7 +66,7 @@ _ALLOWED_RESOURCE_TYPES: tuple[str, ...] = (
 
 
 class AuditLogModel(Base):
-    """ORM mapping for the ``audit_log`` table."""
+    """One recorded action in a tenant."""
 
     __tablename__ = "audit_log"
 
@@ -118,14 +85,6 @@ class AuditLogModel(Base):
     )
     resource_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
     resource_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    # ``metadata`` is a free-form JSON object. We use
-    # the cross-dialect ``JSON`` type (renders as
-    # ``JSONB`` on Postgres, ``JSON`` on SQLite/MySQL)
-    # so the model is portable across the unit-test
-    # SQLite in-memory DB and the production Postgres
-    # target. Future work can do JSONB-specific queries
-    # (``WHERE metadata->>'source_ip' = ...``) on the
-    # Postgres side without changing the model.
     metadata_json: Mapped[dict[str, Any]] = mapped_column(
         JSONType, nullable=False, default=dict
     )
@@ -135,22 +94,20 @@ class AuditLogModel(Base):
     )
 
     __table_args__ = (
-        # Per-tenant audit feed (the admin route's hot path).
+        # A tenant's events, newest first.
         Index(
             "ix_audit_log_tenant_created",
             "tenant_id",
             "created_at",
         ),
-        # "What login failures did tenant X have in
-        #  period Y?" — composite for action-scoped queries.
+        # The same for one action.
         Index(
             "ix_audit_log_tenant_action_created",
             "tenant_id",
             "action",
             "created_at",
         ),
-        # "What did user Z do in tenant X?" — composite
-        # for actor-scoped queries.
+        # The same for one user.
         Index(
             "ix_audit_log_tenant_actor_created",
             "tenant_id",

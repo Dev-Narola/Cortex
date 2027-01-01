@@ -7,9 +7,9 @@ Create Date: 2026-07-24 13:38:26.076047
 """
 from collections.abc import Sequence
 
-from alembic import op
 import sqlalchemy as sa
 
+from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = 'd04887b3eb7e'
@@ -32,7 +32,7 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(['tenant_id'], ['tenants.id'], ondelete='CASCADE'),
         sa.Index('ix_conversations_tenant_updated', 'tenant_id', 'updated_at')
     )
-    
+
     op.create_table(
         'conversation_messages',
         sa.Column('id', sa.Uuid(), nullable=False),
@@ -47,6 +47,7 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(['tenant_id'], ['tenants.id'], ondelete='CASCADE'),
         sa.Index('ix_messages_conv_created', 'conversation_id', 'created_at')
     )
+
 
 def downgrade() -> None:
     op.drop_table('conversation_messages')

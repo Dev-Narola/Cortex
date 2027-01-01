@@ -1,25 +1,9 @@
-"""
-Shared FastAPI dependencies.
+"""FastAPI dependencies shared by all contexts: who is calling, with which role,
+and the services that need more than one context.
 
-Every cross-cutting auth/tenant context dependency lives here. Route
-handlers across every bounded context import these, so a single
-change to how the current user is resolved applies everywhere.
-
-Two authentication modes are supported:
-
-* JWT bearer token (interactive users) — `get_current_user`
-* API key header (programmatic clients) — `require_api_key`
-
-Each dependency raises a 401/403 with a structured error body
-(via the shared exception types) when the caller is missing
-or unauthorized.
-
-Implementation note: the identity-specific imports are done lazily
-inside each function. Doing them at module top level creates a
-circular import (platform -> identity -> platform), because the
-identity models depend on `src.core.database`, which itself
-triggers a load of `src.core.__init__` and therefore of this
-module.
+A caller sends a JWT (``get_current_user``) or an API key (``require_api_key``).
+Other contexts are imported inside the functions, because some of them import
+this module.
 """
 
 from __future__ import annotations
@@ -34,48 +18,14 @@ from sqlalchemy.orm import Session
 
 from src.core.config import settings
 from src.core.database import SessionLocal, get_async_db, get_db  # noqa: F401 — re-exported
-from src.core.redis_client import get_redis as _get_redis_client
 from src.shared.exceptions import (
     UnauthorizedException,
 )
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from src.agents.application.executor import AgentExecutor
-    from src.agents.infrastructure.llm_provider import LLMProvider
+    from src.core.llm import LLMProvider
     from src.identity.domain.entities import ApiKey, Tenant
-    from src.limits.application.service import RateLimiter
-    from src.mcp.application.message_router import MCPMessageRouter
-    from src.mcp.application.prompt_registry import PromptRegistry
-    from src.mcp.application.resource_registry import ResourceRegistry
-    from src.mcp.application.tool_registry import MCPToolRegistry
-    from src.tools.application.registry import ToolRegistry
-
-
-# ---------------------------------------------------------------------------
-# DB / settings providers
-# ---------------------------------------------------------------------------
-
-
-def get_settings():
-    """Dependency to get application settings."""
-    return settings
-
-
-def get_redis():
-    """Backwards-compat dependency for the shared Redis client."""
-    return _get_redis_client()
-
-
-# `get_db` is imported from `src.core.database` at the top of this
-# module so the same callable is what `Depends(get_db)` references
-# everywhere — including tests that override it via
-# `app.dependency_overrides[get_db]`.
-get_db_dependency = get_db
-
-
-# ---------------------------------------------------------------------------
-# Internal helpers
-# ---------------------------------------------------------------------------
 
 
 def _bearer_token(authorization: str | None) -> str:
@@ -97,24 +47,14 @@ def _bearer_token(authorization: str | None) -> str:
 
 @dataclass(frozen=True)
 class ApiKeyContext:
-    """Returned by `require_api_key` so route handlers can
-    inspect the matched key (e.g. for scope checks)."""
+    """The API key that was used, and its tenant."""
 
     tenant: Tenant
     api_key: ApiKey
 
 
-# ---------------------------------------------------------------------------
-# Current user / tenant
-# ---------------------------------------------------------------------------
-
-
 def _resolve_jwt_user(token: str, db: Session):
     """Decode a JWT, then load the (user, tenant) it points at."""
-    from src.identity.infrastructure.repositories import (
-        TenantRepository,
-        UserRepository,
-    )
     from src.identity.infrastructure.security import decode_access_token
 
     claims = decode_access_token(token, expected_type="access")
@@ -128,10 +68,18 @@ def _resolve_jwt_user(token: str, db: Session):
             data={"field": "token"},
         ) from exc
 
-    users = UserRepository(db)
-    tenants = TenantRepository(db)
-    user = users.find_by_id(user_id, tenant_id=tenant_id)
-    tenant = tenants.find_by_id(tenant_id)
+    return load_active_user(user_id, tenant_id, db)
+
+
+def load_active_user(user_id: uuid.UUID, tenant_id: uuid.UUID, db: Session):
+    """Load ``(user, tenant)``, refuse inactive ones, count one tenant request.
+
+    Long-lived sockets call this per message: a token is only checked at connect.
+    """
+    from src.identity.infrastructure.repositories import TenantRepository, UserRepository
+
+    user = UserRepository(db).find_by_id(user_id, tenant_id=tenant_id)
+    tenant = TenantRepository(db).find_by_id(tenant_id)
     if user is None or tenant is None:
         raise UnauthorizedException(
             message="Authenticated user or tenant no longer exists.",
@@ -163,15 +111,9 @@ def get_current_tenant(
     authorization: str | None = Header(default=None),
     db: Session = Depends(get_db),
 ):
-    """Return just the current tenant. Use this in endpoints that
-    need tenant context but don't operate on a specific user."""
+    """The current tenant, for routes that do not need the user."""
     _, tenant = get_current_user(authorization=authorization, db=db)
     return tenant
-
-
-# ---------------------------------------------------------------------------
-# Role-based dependencies
-# ---------------------------------------------------------------------------
 
 
 def _role_check(
@@ -179,12 +121,7 @@ def _role_check(
     *,
     min_role,
 ):
-    """Common role check used by the require_* dependencies below.
-
-    Defined as a plain helper (not a FastAPI dependency) so the
-    individual `require_*` deps stay first-class citizens that
-    FastAPI can wire into route signatures.
-    """
+    """Raise 403 unless the caller's role is at least ``min_role``."""
     user, tenant = current
     if not user.role.can_act_as(min_role):
         raise HTTPException(
@@ -202,13 +139,6 @@ def _role_check(
     return user, tenant
 
 
-def require_owner(current=Depends(get_current_user)):
-    """Allow only the OWNER role."""
-    from src.identity.domain.entities import Role
-
-    return _role_check(current, min_role=Role.OWNER)
-
-
 def require_admin(current=Depends(get_current_user)):
     """Allow OWNER or ADMIN."""
     from src.identity.domain.entities import Role
@@ -217,31 +147,16 @@ def require_admin(current=Depends(get_current_user)):
 
 
 def require_member(current=Depends(get_current_user)):
-    """Allow OWNER, ADMIN, or MEMBER (i.e. anyone but VIEWER)."""
+    """Allow OWNER, ADMIN or MEMBER, but not VIEWER."""
     from src.identity.domain.entities import Role
 
     return _role_check(current, min_role=Role.MEMBER)
 
 
 def get_conversation_llm_provider():
-    """
-    Factory: return the conversation-context LLM provider
-    selected by ``settings.LLM_PROVIDER``.
+    """A new client for the chat model that ``settings.LLM_PROVIDER`` names.
 
-    Supported providers (V11):
-
-    * ``openai`` — the default OpenAI :class:`AsyncOpenAI`
-      adapter (``OPENAI_API_KEY``).
-    * ``nvidia`` — the NVIDIA NIM OpenAI-compatible adapter
-      (``NVIDIA_API_KEY`` + ``NVIDIA_BASE_URL``).
-
-    Adding a new provider is a new branch here + a new
-    adapter in ``conversation/infrastructure/llm/``.
-
-    **Why a factory, not a singleton.** Each request that
-    resolves the dependency tree gets a fresh adapter so
-    config overrides (e.g. test fixtures that pass an
-    explicit api key) don't leak between requests.
+    Chat and reranking use it. Agents use ``get_llm_provider``.
     """
     provider = settings.LLM_PROVIDER.lower()
     if provider == "openai":
@@ -259,14 +174,14 @@ def get_conversation_llm_provider():
 
 
 def build_answer_query_service(async_db: AsyncSession, sync_db: Session):
-    """
-    Assemble the RAG service: search runs on the async session; history,
-    summaries and usage events go through the sync session (the
-    conversation/billing repositories are sync).
+    """Build the service that answers questions from documents.
+
+    Search runs on the async session. History, summaries and usage events use the
+    sync one, because their repositories are sync.
     """
     from src.conversation.application.services import AnswerQueryService
     from src.observability.application.billable import recorder_for_session
-    from src.retrieval.interface.dependencies import build_hybrid_search_service
+    from src.retrieval.dependencies import build_hybrid_search_service
 
     llm = get_conversation_llm_provider()
     billable = recorder_for_session(sync_db)
@@ -285,11 +200,9 @@ def require_api_key(
     authorization: str | None = Header(default=None),
     db: Session = Depends(get_db),
 ) -> ApiKeyContext:
-    """
-    Authenticate via an API key (``X-API-Key`` or ``Authorization: Bearer``).
+    """Authenticate with an API key (``X-API-Key`` or ``Authorization: Bearer``).
 
-    One indexed query on the SHA-256 of the key (audit C5: the previous
-    version bcrypt-checked every key of every tenant per request).
+    One indexed query finds the key by its SHA-256.
     """
     from datetime import UTC, datetime, timedelta
 
@@ -327,8 +240,8 @@ def require_api_key(
 
 
 def api_key_actor_user_id(db: Session, ctx: ApiKeyContext) -> uuid.UUID | None:
-    """User to attribute an API-key action to: the issuer, else the tenant owner
-    (keys issued before ``created_by`` existed)."""
+    """The user to attribute an API-key action to: the issuer, or the tenant owner
+    if the key has no issuer (for example, that user was deleted)."""
     if ctx.api_key.created_by is not None:
         return ctx.api_key.created_by
     from sqlalchemy import select
@@ -350,89 +263,33 @@ __all__ = [
     "get_current_tenant",
     "get_current_user",
     "get_db",
-    "get_db_dependency",
-    "get_rate_limiter",
-    "get_redis",
-    "get_settings",
-    "get_tool_registry",
     "require_admin",
     "api_key_actor_user_id",
     "require_api_key",
     "require_member",
-    "require_owner",
 ]
 
 
-# ---------------------------------------------------------------------------
-# V6 — Agentic layer factories
-# ---------------------------------------------------------------------------
-#
-# These factories are added in V6 to wire the new bounded
-# contexts (agents, tools, execution, limits) into the
-# FastAPI dependency-injection system. They follow the
-# same pattern as the V3 conversation factories
-# (e.g. ``get_answer_query_service``) and are intentionally
-# thin: the actual orchestration lives in the application
-# services and the executor, both of which are constructed
-# here from the request-scoped database session.
-#
-# The ``ToolRegistry`` and ``LLMProvider`` are *process-scoped*
-# (one per app boot, not one per request), so they are
-# created on first access and cached. This is what lets a
-# built-in tool like ``KnowledgeSearchTool`` be registered
-# exactly once at startup and reused for every request.
-_tool_registry_singleton = None
 _llm_provider_singleton = None
-_rate_limiter_singleton = None
 
 
-def get_tool_registry() -> "ToolRegistry":
-    """Return the process-wide tool registry.
-
-    The registry is a single object shared by every
-    request, so built-in tools (e.g. ``KnowledgeSearchTool``)
-    are registered once at app boot and reused for every
-    tenant. Tests can call :func:`reset_singletons` to
-    clear the cache between cases.
-    """
-    global _tool_registry_singleton
-    if _tool_registry_singleton is None:
-        from src.tools.application.registry import ToolRegistry
-
-        _tool_registry_singleton = ToolRegistry()
-    return _tool_registry_singleton
-
-
-def get_llm_provider() -> "LLMProvider":
-    """Return the process-wide agent-context LLM provider.
-
-    Selects between the OpenAI and NVIDIA adapters based on
-    ``settings.LLM_PROVIDER``. The provider is constructed
-    lazily so tests can swap it out via
-    :func:`reset_singletons` before importing the routes.
-
-    The conversation-context LLM provider is a separate
-    function (also called ``get_llm_provider`` but defined
-    earlier in this file); the agent executor uses this
-    one. Both share the same ``LLMProvider`` selection
-    logic so a config change is the only thing that
-    switches providers.
-    """
+def get_llm_provider() -> LLMProvider:
+    """The tool-calling model client for agents and graph extraction, one per
+    process. Chat streams through ``get_conversation_llm_provider`` instead."""
     global _llm_provider_singleton
     if _llm_provider_singleton is None:
+        from src.core.llm import OpenAILLMProvider
+
         provider = settings.LLM_PROVIDER.lower()
         if provider == "openai":
-            from src.agents.infrastructure.llm_provider import (
-                OpenAILLMProvider,
-            )
-
             _llm_provider_singleton = OpenAILLMProvider()
         elif provider == "nvidia":
-            from src.agents.infrastructure.llm_provider import (
-                NvidiaLLMProvider,
+            _llm_provider_singleton = OpenAILLMProvider(
+                api_key=settings.NVIDIA_API_KEY,
+                base_url=settings.NVIDIA_BASE_URL,
+                default_model=settings.NVIDIA_MODEL,
+                reasoning_effort=settings.NVIDIA_REASONING_EFFORT,
             )
-
-            _llm_provider_singleton = NvidiaLLMProvider()
         else:
             raise ValueError(
                 f"unknown LLM_PROVIDER: {settings.LLM_PROVIDER!r}. "
@@ -441,219 +298,18 @@ def get_llm_provider() -> "LLMProvider":
     return _llm_provider_singleton
 
 
-def get_rate_limiter() -> "RateLimiter":
-    """Return the process-wide rate limiter, or ``None`` if Redis is unavailable.
+def get_agent_executor(db: Session = Depends(get_db)) -> AgentExecutor:
+    from functools import partial
 
-    The rate limiter is optional — when Redis is
-    unreachable (e.g. dev mode without a Redis
-    container) the agent executor still runs, with
-    rate limiting silently disabled. Production must
-    wire the limiter; the readiness probe
-    (``/health/ready``) returns 503 when Redis is
-    unreachable, so the rate limiter is unreachable
-    in lockstep.
-    """
-    global _rate_limiter_singleton
-    if _rate_limiter_singleton is not None:
-        return _rate_limiter_singleton
-    try:
-        redis = _get_redis_client()
-        from src.limits.application.service import RateLimiter
-
-        _rate_limiter_singleton = RateLimiter(redis)
-    except Exception:  # noqa: BLE001 - rate limiter is optional; rate limit can be disabled
-        _rate_limiter_singleton = None
-    return _rate_limiter_singleton
-
-
-def get_agent_executor(
-    db: Session = Depends(get_db),
-) -> "AgentExecutor":
-    """Construct an :class:`AgentExecutor` for the current request.
-
-    The executor owns the database session, the LLM
-    provider, the tool registry, and the rate limiter.
-    Constructing it on every request is cheap — the
-    process-scoped collaborators (LLM, registry,
-    rate limiter) are singletons.
-
-    V7: The ``GraphRetrievalService`` is also injected
-    so that agent runs receive Knowledge Graph context
-    prepended to the user message.
-    """
     from src.agents.application.executor import AgentExecutor
-
-    # Best-effort graph retrieval — if the import or
-    # construction fails, the agent still works without
-    # graph augmentation.
-    graph_retrieval = None
-    try:
-        graph_retrieval = get_graph_retrieval_service(db)
-    except Exception:  # noqa: BLE001
-        pass
+    from src.graph_retrieval.application.services import GraphRetrievalService
+    from src.observability.application.billable import recorder_for_session
+    from src.retrieval.dependencies import search_documents
 
     return AgentExecutor(
         db,
         llm=get_llm_provider(),
-        registry=get_tool_registry(),
-        rate_limiter=get_rate_limiter(),
-        graph_retrieval=graph_retrieval,
+        search=partial(search_documents, usage_db=db),
+        billable=recorder_for_session(db),
+        graph_retrieval=GraphRetrievalService(db),
     )
-
-
-def reset_singletons() -> None:
-    """Drop the process-scoped singletons. Test-only helper."""
-    global _tool_registry_singleton, _llm_provider_singleton, _rate_limiter_singleton
-    _tool_registry_singleton = None
-    _llm_provider_singleton = None
-    _rate_limiter_singleton = None
-
-
-# ---------------------------------------------------------------------------
-# V7 — Knowledge Graph dependency factories
-# ---------------------------------------------------------------------------
-
-
-def get_graph_database_client(db: Session = Depends(get_db)):
-    """Construct a PostgresGraphDatabaseClient for the current DB session."""
-    from src.knowledge_graph.infrastructure.graph_database import PostgresGraphDatabaseClient
-
-    return PostgresGraphDatabaseClient(db)
-
-
-def get_graph_entity_repository(db: Session = Depends(get_db)):
-    """Construct a GraphEntityRepository for the current DB session."""
-    from src.knowledge_graph.infrastructure.repositories import GraphEntityRepository
-
-    return GraphEntityRepository(db)
-
-
-def get_graph_relationship_repository(db: Session = Depends(get_db)):
-    """Construct a GraphRelationshipRepository for the current DB session."""
-    from src.knowledge_graph.infrastructure.repositories import GraphRelationshipRepository
-
-    return GraphRelationshipRepository(db)
-
-
-def get_entity_extraction_service():
-    """Construct an EntityExtractionService."""
-    from src.knowledge_graph.application.extraction import (
-        EntityExtractionService,
-        OpenAIExtractionProvider,
-    )
-
-    provider = OpenAIExtractionProvider(get_llm_provider())
-    return EntityExtractionService(provider)
-
-
-def get_relationship_extraction_service():
-    """Construct a RelationshipExtractionService."""
-    from src.knowledge_graph.application.extraction import (
-        OpenAIExtractionProvider,
-        RelationshipExtractionService,
-    )
-
-    provider = OpenAIExtractionProvider(get_llm_provider())
-    return RelationshipExtractionService(provider)
-
-
-def get_graph_extraction_pipeline(db: Session = Depends(get_db)):
-    """Construct a GraphExtractionPipeline for the current request."""
-    from src.knowledge_graph.application.extraction import GraphExtractionPipeline
-
-    return GraphExtractionPipeline(
-        db=db,
-        entity_service=get_entity_extraction_service(),
-        relationship_service=get_relationship_extraction_service(),
-    )
-
-
-def get_graph_traversal_service(db: Session = Depends(get_db)):
-    """Construct a GraphTraversalService for the current request."""
-    from src.knowledge_graph.application.query.traversal import GraphTraversalService
-
-    return GraphTraversalService(db)
-
-
-def get_graph_search_service(db: Session = Depends(get_db)):
-    """Construct a GraphSearchService for the current request."""
-    from src.knowledge_graph.application.query.traversal import GraphSearchService
-
-    return GraphSearchService(db)
-
-
-def get_graph_retrieval_service(db: Session = Depends(get_db)):
-    """Construct a GraphRetrievalService for the current request."""
-    from src.graph_retrieval.application.services import GraphRetrievalService
-
-    return GraphRetrievalService(
-        db=db,
-        graph_search_service=get_graph_search_service(db),
-        graph_traversal_service=get_graph_traversal_service(db),
-    )
-
-
-# ---------------------------------------------------------------------------
-# V8 — MCP Server dependency factories
-# ---------------------------------------------------------------------------
-
-_mcp_tool_registry_singleton = None
-_mcp_resource_registry_singleton = None
-_mcp_prompt_registry_singleton = None
-
-
-def get_mcp_tool_registry() -> "MCPToolRegistry":
-    """Return the process-wide MCP tool registry."""
-    global _mcp_tool_registry_singleton
-    if _mcp_tool_registry_singleton is None:
-        from src.mcp.application.tool_registry import MCPToolRegistry
-
-        _mcp_tool_registry_singleton = MCPToolRegistry()
-    return _mcp_tool_registry_singleton
-
-
-def get_mcp_resource_registry() -> "ResourceRegistry":
-    """Return the process-wide MCP resource registry."""
-    global _mcp_resource_registry_singleton
-    if _mcp_resource_registry_singleton is None:
-        from src.mcp.application.resource_registry import ResourceRegistry
-
-        _mcp_resource_registry_singleton = ResourceRegistry()
-    return _mcp_resource_registry_singleton
-
-
-def get_mcp_prompt_registry() -> "PromptRegistry":
-    """Return the process-wide MCP prompt registry."""
-    global _mcp_prompt_registry_singleton
-    if _mcp_prompt_registry_singleton is None:
-        from src.mcp.application.prompt_registry import PromptRegistry
-
-        _mcp_prompt_registry_singleton = PromptRegistry()
-    return _mcp_prompt_registry_singleton
-
-
-def get_mcp_session_service(db: Session = Depends(get_db)):
-    """Construct an MCPSessionService for the current request."""
-    from src.mcp.application.session import MCPSessionService
-
-    return MCPSessionService(db)
-
-
-def get_mcp_message_router(
-    db: Session = Depends(get_db),
-) -> "MCPMessageRouter":
-    """Construct an MCPMessageRouter for the current request.
-
-    The router is request-scoped because it holds the DB session
-    and tenant context. The registries it uses are process-scoped
-    singletons.
-    """
-    from src.mcp.application.message_router import MCPMessageRouter
-
-    return MCPMessageRouter(db)
-
-
-
-
-
-

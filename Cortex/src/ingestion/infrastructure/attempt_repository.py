@@ -1,6 +1,4 @@
-"""
-ProcessingAttemptRepository — persistence for document_processing_attempts.
-"""
+"""Keeps a record of every try to process a document. The caller commits."""
 
 from __future__ import annotations
 
@@ -13,8 +11,6 @@ from src.ingestion.infrastructure.models import DocumentProcessingAttemptModel
 
 
 class ProcessingAttemptRepository:
-    """Write attempt records for operational history and retry tracking."""
-
     def __init__(self, session: Session) -> None:
         self._session = session
 
@@ -25,7 +21,7 @@ class ProcessingAttemptRepository:
         tenant_id: uuid.UUID,
         attempt_number: int,
     ) -> uuid.UUID:
-        """Record the start of a processing attempt. Returns the attempt id."""
+        """Return the id of the new attempt."""
         record = DocumentProcessingAttemptModel(
             id=uuid.uuid4(),
             document_id=document_id,
@@ -39,7 +35,6 @@ class ProcessingAttemptRepository:
         return record.id
 
     def succeed(self, attempt_id: uuid.UUID) -> None:
-        """Mark an attempt as succeeded."""
         record = self._session.get(DocumentProcessingAttemptModel, attempt_id)
         if record:
             record.status = "succeeded"
@@ -53,7 +48,6 @@ class ProcessingAttemptRepository:
         error_code: str,
         error_message: str,
     ) -> None:
-        """Mark an attempt as failed with error details."""
         record = self._session.get(DocumentProcessingAttemptModel, attempt_id)
         if record:
             record.status = "failed"
@@ -61,15 +55,6 @@ class ProcessingAttemptRepository:
             record.error_message = error_message[:1024]
             record.finished_at = datetime.now(UTC)
             self._session.flush()
-
-    def count_attempts(self, document_id: uuid.UUID) -> int:
-        """Return how many attempts have been recorded for a document."""
-        from sqlalchemy import func, select
-
-        stmt = select(func.count()).where(
-            DocumentProcessingAttemptModel.document_id == document_id
-        )
-        return self._session.execute(stmt).scalar_one()
 
 
 __all__ = ["ProcessingAttemptRepository"]

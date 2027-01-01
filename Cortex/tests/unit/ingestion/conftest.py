@@ -18,13 +18,13 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
+from src.core.database import Base
 from src.identity.domain.entities import Role, Tenant, User
 from src.identity.infrastructure.repositories import (
     TenantRepository,
     UserRepository,
 )
 from src.identity.infrastructure.security import hash_password
-from src.core.database import Base
 
 
 @pytest.fixture
@@ -34,8 +34,6 @@ def db_session():
     # create the schema. Both identity and ingestion models are
     # needed because the `documents` table has FKs to `tenants`
     # and `users`.
-    from src.identity.infrastructure import models as _identity_models  # noqa: F401
-    from src.ingestion.infrastructure import models as _ingestion_models  # noqa: F401
 
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine)
@@ -47,9 +45,6 @@ def db_session():
         session.close()
         Base.metadata.drop_all(engine)
         engine.dispose()
-        # Tests can create Tenant entities and they land in the
-        # in-process slug registry; clear it so order is irrelevant.
-        Tenant.reset_slug_registry()
 
 
 # ---------------------------------------------------------------------------

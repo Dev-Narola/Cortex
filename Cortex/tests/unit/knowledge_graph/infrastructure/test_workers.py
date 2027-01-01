@@ -1,288 +1,100 @@
-"""
-Unit tests for the V7 Knowledge Graph extraction worker.
-
-Covers the Phase 8 spec:
-
-* :func:`enqueue_graph_extraction` is a thin
-  helper that the rest of the application calls
-  to fire a job. The function's contract is
-  "delegate to Redis" — the test substitutes an
-  in-memory fake.
-* :func:`_classify_exception` translates the
-  domain exceptions into the worker error
-  categories.
-* The Arq task :func:`graph_extraction_task`
-  drives the pipeline through the
-  :class:`Neo4jSessionManager` context. A stub
-  manager + stub LLM keeps the test focused on
-  the orchestration rather than the LLM call.
-"""
+"""The graph extraction job must fail loudly: a provider that rejects every
+call used to end as a successful job with an empty graph."""
 
 from __future__ import annotations
 
+import json
 import uuid
+from contextlib import nullcontext
+from datetime import UTC, datetime
+from unittest.mock import AsyncMock
 
 import pytest
+from arq import Retry
+from sqlalchemy import select
 
-from src.knowledge_graph.application.extraction import (
-    EntityExtractionService,
-    GraphExtractionPipeline,
-    RelationshipExtractionService,
-    RuleBasedExtractionProvider,
-)
+from src.billing.infrastructure.models import UsageEventModel
+from src.core.config import settings
+from src.core.llm import LLMResult
+from src.ingestion.infrastructure.models import DocumentChunkModel, DocumentModel
 from src.knowledge_graph.domain.exceptions import GraphExtractionFailed
-from src.knowledge_graph.infrastructure.session import (
-    GraphTransactionContext,
-    Neo4jSessionManager,
-)
+from src.knowledge_graph.infrastructure.models import KGEntityModel
 from src.knowledge_graph.infrastructure.workers import (
-    PermanentExtractionError,
-    TransientExtractionError,
-    _classify_exception,
-    enqueue_graph_extraction,
     graph_extraction_task,
 )
-from src.shared.exceptions import ValidationException
 
 
-class TestClassifyException:
-    """The classifier translates domain exceptions to worker categories."""
-
-    def test_validation_exception_is_permanent(self):
-        exc = ValidationException(message="bad input", code=400)
-        wrapped = _classify_exception(exc)
-        assert isinstance(wrapped, PermanentExtractionError)
-        assert wrapped.original is exc
-
-    def test_graph_extraction_failed_is_transient(self):
-        exc = GraphExtractionFailed(message="rate limit", code=500)
-        wrapped = _classify_exception(exc)
-        assert isinstance(wrapped, TransientExtractionError)
-        assert wrapped.original is exc
-
-    def test_permanent_extraction_error_passthrough(self):
-        exc = PermanentExtractionError("x")
-        wrapped = _classify_exception(exc)
-        assert wrapped is exc
-
-    def test_unknown_is_transient(self):
-        wrapped = _classify_exception(RuntimeError("?"))
-        assert isinstance(wrapped, TransientExtractionError)
-
-
-class TestEnqueueGraphExtraction:
-    """The enqueue helper delegates to Redis."""
-
-    @pytest.mark.asyncio
-    async def test_enqueue_calls_redis(self):
-        class _FakeRedis:
-            def __init__(self):
-                self.calls: list = []
-
-            async def enqueue_job(self, name, **payload):
-                self.calls.append((name, payload))
-                class _Job:
-                    job_id = "fake-job-id"
-                return _Job()
-
-        redis = _FakeRedis()
-        doc_id = uuid.uuid4()
-        tenant_id = uuid.uuid4()
-        result = await enqueue_graph_extraction(
-            redis, document_id=doc_id, tenant_id=tenant_id
+@pytest.fixture
+def document_id(db_session, tenant_id, user_id):
+    now = datetime.now(UTC)
+    document = DocumentModel(
+        id=uuid.uuid4(),
+        tenant_id=tenant_id,
+        created_by=user_id,
+        title="d",
+        source_type="upload",
+        status="indexed",
+        mime_type="text/plain",
+        storage_uri="s3://bucket/key",
+        created_at=now,
+    )
+    db_session.add(document)
+    db_session.flush()
+    db_session.add(
+        DocumentChunkModel(
+            id=uuid.uuid4(),
+            document_id=document.id,
+            tenant_id=tenant_id,
+            content="Cortex uses PostgreSQL.",
+            chunk_index=0,
+            token_count=5,
+            chunk_metadata={},
+            created_at=now,
         )
-        assert result == "fake-job-id"
-        assert len(redis.calls) == 1
-        name, payload = redis.calls[0]
-        assert name == "graph_extraction_task"
-        assert payload["document_id"] == str(doc_id)
-        assert payload["tenant_id"] == str(tenant_id)
-        # No defer-by when ``defer_by_seconds`` is 0.
-        assert "_defer_by" not in payload or payload["_defer_by"] is None
+    )
+    db_session.commit()
+    return document.id
 
-    @pytest.mark.asyncio
-    async def test_enqueue_with_defer(self):
-        class _FakeRedis:
-            def __init__(self):
-                self.calls: list = []
 
-            async def enqueue_job(self, name, **payload):
-                self.calls.append((name, payload))
-                class _Job:
-                    job_id = "j2"
-                return _Job()
+def _ctx(db_session, llm, **extra):
+    return {"session_factory": lambda: nullcontext(db_session), "llm_provider": llm, **extra}
 
-        redis = _FakeRedis()
-        await enqueue_graph_extraction(
-            redis,
-            document_id=uuid.uuid4(),
-            tenant_id=uuid.uuid4(),
-            defer_by_seconds=15.0,
+
+def _llm(**generate):
+    llm = AsyncMock(default_model="m")
+    llm.generate = AsyncMock(**generate)
+    return llm
+
+
+@pytest.mark.asyncio
+async def test_extracted_entities_are_stored(db_session, tenant_id, document_id):
+    reply = json.dumps(
+        {"entities": [{"name": "Cortex", "type": "project", "confidence": 0.9}], "relationships": []}
+    )
+    llm = _llm(return_value=LLMResult(output=reply, finish_reason="stop"))
+    result = await graph_extraction_task(
+        _ctx(db_session, llm), document_id=str(document_id), tenant_id=str(tenant_id)
+    )
+    assert result["metrics"]["entities_extracted"] == 1
+    assert db_session.scalars(select(KGEntityModel.name)).all() == ["Cortex"]
+
+
+@pytest.mark.asyncio
+async def test_rejected_calls_are_retried_then_fail(db_session, tenant_id, document_id):
+    ids = {"document_id": str(document_id), "tenant_id": str(tenant_id)}
+    llm = _llm(side_effect=RuntimeError("401 invalid key"))
+    with pytest.raises(Retry):
+        await graph_extraction_task(_ctx(db_session, llm, job_try=1), **ids)
+    with pytest.raises(GraphExtractionFailed):
+        await graph_extraction_task(_ctx(db_session, llm, job_try=settings.ARQ_MAX_TRIES), **ids)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_call_is_still_billed(db_session, tenant_id, document_id):
+    llm = _llm(return_value=LLMResult(output="no json", finish_reason="stop", prompt_tokens=7))
+    with pytest.raises(Retry):
+        await graph_extraction_task(
+            _ctx(db_session, llm, job_try=1), document_id=str(document_id), tenant_id=str(tenant_id)
         )
-        assert redis.calls[0][1]["_defer_by"] == 15.0
-
-
-class TestGraphExtractionTask:
-    """The Arq task drives the pipeline."""
-
-    @pytest.mark.asyncio
-    async def test_invalid_uuid_raises_permanent(self):
-        with pytest.raises(PermanentExtractionError):
-            await graph_extraction_task(
-                ctx={"graph_session_manager": None},
-                document_id="not-a-uuid",
-                tenant_id=str(uuid.uuid4()),
-            )
-
-    @pytest.mark.asyncio
-    async def test_missing_session_manager_raises_runtime(self):
-        with pytest.raises(RuntimeError):
-            await graph_extraction_task(
-                ctx={},
-                document_id=str(uuid.uuid4()),
-                tenant_id=str(uuid.uuid4()),
-            )
-
-    @pytest.mark.asyncio
-    async def test_end_to_end_extraction(self):
-        """The worker drives the pipeline through the transaction context.
-
-        The test uses a stub session manager that
-        records the calls instead of touching a
-        real database. The point of the test is
-        the orchestration — the pipeline gets
-        invoked, the LLM provider is wired in,
-        the result dict is shaped correctly.
-        """
-        from src.knowledge_graph.application.extraction import (
-            EntityCandidate,
-        )
-
-        class _RecordingSessionManager(Neo4jSessionManager):
-            def __init__(self):
-                super().__init__(
-                    backend="postgres",
-                    session_factory=lambda: None,
-                )
-                self.transaction_called = False
-                self.last_tenant_id = None
-
-            def get_session(self):
-                # Not used by the worker — it
-                # always uses the ``transaction``
-                # context manager.
-                return None
-
-            def execute_transaction(self, callback, *, tenant_id=None):  # type: ignore[override]
-                raise NotImplementedError
-
-        captured: dict = {}
-
-        class _StubTransactionContext:
-            def __init__(self, *, session, tenant_id):
-                self.session = session
-                self.tenant_id = tenant_id
-
-            def __enter__(self):
-                # The pipeline only uses ``session``;
-                # we pass a mock-like object that
-                # exposes the methods the pipeline
-                # calls.
-                return self
-
-            def __exit__(self, exc_type, exc, tb):
-                return False
-
-        class _StubProvider:
-            """Stand-in for ``RuleBasedExtractionProvider``."""
-
-            async def extract_entities(self, text):
-                return [EntityCandidate(name="Cortex", entity_type="project")]
-
-            async def extract_relationships(self, text, entities):
-                # No edges — the test is happy with
-                # the entity branch alone.
-                return []
-
-        class _StubPipeline:
-            def __init__(self, **kwargs):
-                captured["kwargs"] = kwargs
-
-            async def extract_for_document(self, *, tenant_id, document_id):
-                captured["tenant_id"] = tenant_id
-                captured["document_id"] = document_id
-                from src.knowledge_graph.application.extraction import (
-                    ExtractionResult,
-                    ExtractionMetrics,
-                )
-                return ExtractionResult(
-                    document_id=document_id,
-                    tenant_id=tenant_id,
-                    entities=[],
-                    relationships=[],
-                    metrics=ExtractionMetrics(),
-                )
-
-        mgr = _RecordingSessionManager()
-        mgr.connect()
-
-        # Monkey-patch the context-manager
-        # machinery the worker uses. We swap the
-        # ``transaction`` method for one that
-        # returns our stub context, and swap the
-        # pipeline class for our stub.
-        from contextlib import contextmanager
-
-        @contextmanager
-        def _txn(*, tenant_id):
-            mgr.transaction_called = True
-            mgr.last_tenant_id = tenant_id
-            yield _StubTransactionContext(session=None, tenant_id=tenant_id)
-
-        mgr.transaction = _txn  # type: ignore[method-assign]
-
-        import src.knowledge_graph.infrastructure.workers as workers_module
-        import src.knowledge_graph.infrastructure.session as session_module
-
-        original_pipeline = workers_module.GraphExtractionPipeline
-        original_tx_ctx = session_module.GraphTransactionContext
-        workers_module.GraphExtractionPipeline = _StubPipeline
-        session_module.GraphTransactionContext = _StubTransactionContext
-
-        try:
-            document_id = uuid.uuid4()
-            tenant_id = uuid.uuid4()
-            result = await graph_extraction_task(
-                ctx={
-                    "graph_session_manager": mgr,
-                    "llm_provider": None,
-                    "graph_extraction_provider_factory": lambda llm: _StubProvider(),
-                },
-                document_id=str(document_id),
-                tenant_id=str(tenant_id),
-            )
-        finally:
-            workers_module.GraphExtractionPipeline = original_pipeline
-            session_module.GraphTransactionContext = original_tx_ctx
-
-        # The transaction was opened with the
-        # right tenant id (the spec's
-        # defense-in-depth check).
-        assert mgr.transaction_called is True
-        assert mgr.last_tenant_id == tenant_id
-        # The pipeline was constructed with the
-        # entity + relationship services and the
-        # transaction context's session.
-        assert "entity_service" in captured["kwargs"]
-        assert "relationship_service" in captured["kwargs"]
-        # The pipeline was called with the right
-        # ids.
-        assert captured["tenant_id"] == tenant_id
-        assert captured["document_id"] == document_id
-        # The result dict is the worker's
-        # outward contract.
-        assert result["document_id"] == str(document_id)
-        assert result["tenant_id"] == str(tenant_id)
-        assert "entities_count" in result
-        assert "relationships_count" in result
-        assert "metrics" in result
+    db_session.rollback()  # what closing the worker's session does
+    assert db_session.query(UsageEventModel).count() > 0

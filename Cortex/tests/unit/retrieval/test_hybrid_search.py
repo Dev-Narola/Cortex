@@ -14,16 +14,16 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from src.retrieval.application.query.reciprocal_rank_fusion import ReciprocalRankFusion
+from src.embedding.domain.errors import TransientEmbeddingError
+from src.retrieval.application.query.hybrid_search import HybridSearchService
 from src.retrieval.application.query.query_embedding import QueryEmbeddingService
+from src.retrieval.application.query.reciprocal_rank_fusion import ReciprocalRankFusion
 from src.retrieval.application.query.rerank_service import RerankerService
-from src.retrieval.application.search_service import HybridSearchService
 from src.retrieval.domain.entities import SearchResult
 from src.retrieval.domain.ports import RerankerPort
 from src.retrieval.infrastructure.query.full_text_search_repository import FullTextSearchRepository
-from src.retrieval.infrastructure.reranker import IdentityReranker
 from src.retrieval.infrastructure.query.vector_search_repository import VectorSearchRepository
-
+from src.retrieval.infrastructure.reranker import IdentityReranker
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -145,5 +145,18 @@ class TestHybridSearchFlow:
         ), "Expected _rerank_succeeded=False on at least one result after a rerank failure"
 
 
-__all__ = []
+    @pytest.mark.asyncio
+    async def test_embedding_outage_falls_back_to_keywords(self):
+        chunk = uuid.uuid4()
+        service = _make_service(
+            keyword_results=[_result(chunk_id=chunk, score=0.7, source_type="keyword")]
+        )
+        service._query_embed_service.embed_query.side_effect = TransientEmbeddingError("down", 503)
+        assert [r.chunk_id for r in await service.search(uuid.uuid4(), "q")] == [chunk]
 
+    @pytest.mark.asyncio
+    async def test_limit_above_the_default_is_honoured(self):
+        hits = [_result(chunk_id=uuid.uuid4(), score=0.9, source_type="vector") for _ in range(12)]
+        service = _make_service(vector_results=hits)
+        assert len(await service.search(uuid.uuid4(), "q")) == 5
+        assert len(await service.search(uuid.uuid4(), "q", limit=12)) == 12

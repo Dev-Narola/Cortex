@@ -1,13 +1,4 @@
-"""
-Graph traversal and search services for the knowledge-graph bounded context.
-
-This module implements Phase 4 of the Knowledge Graph specification:
-* GraphTraversalService: Graph exploration algorithms (find neighbors, shortest path,
-  related entities, connected documents, dependencies).
-* GraphSearchService: Entity/relationship search with exact/partial matching and filtering.
-
-All operations are strictly tenant-scoped and isolated.
-"""
+"""Read-only walks and searches over one tenant's knowledge graph."""
 
 from __future__ import annotations
 
@@ -21,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from src.knowledge_graph.domain.entities import GraphEntity, GraphRelationship
 from src.knowledge_graph.domain.value_objects import EntityType, GraphPath, RelationshipType
-from src.knowledge_graph.infrastructure.models import KGEntityModel, KGRelationModel
+from src.knowledge_graph.infrastructure.models import KGRelationModel
 from src.knowledge_graph.infrastructure.repositories import (
     GraphEntityRepository,
     GraphRelationshipRepository,
@@ -30,7 +21,7 @@ from src.shared.exceptions import NotFoundException, ValidationException
 
 
 class GraphTraversalService:
-    """Service providing graph traversal capabilities over a tenant's Knowledge Graph."""
+    """Walks the graph from an entity."""
 
     def __init__(self, db: Session) -> None:
         self._db = db
@@ -46,7 +37,7 @@ class GraphTraversalService:
         relationship_type: RelationshipType | str | None = None,
         limit: int = 50,
     ) -> list[GraphEntity]:
-        """Find adjacent neighbor entities for a given start entity."""
+        """Return the entities one step away; an unknown type name means any type."""
         if not isinstance(tenant_id, uuid.UUID) or not isinstance(entity_id, uuid.UUID):
             raise ValidationException(
                 message="tenant_id and entity_id must be valid UUIDs",
@@ -83,16 +74,9 @@ class GraphTraversalService:
             else:
                 neighbor_ids.append(rel.source_entity_id)
 
-        # Deduplicate preserving order
         unique_ids = list(dict.fromkeys(neighbor_ids))[:limit]
 
-        neighbors: list[GraphEntity] = []
-        for nid in unique_ids:
-            node = self._entity_repo.get(tenant_id=tenant_id, entity_id=nid)
-            if node is not None:
-                neighbors.append(node)
-
-        return neighbors
+        return self._entity_repo.get_many(tenant_id=tenant_id, entity_ids=unique_ids)
 
     def find_shortest_path(
         self,
@@ -102,7 +86,11 @@ class GraphTraversalService:
         target_id: uuid.UUID,
         max_depth: int = 3,
     ) -> GraphPath | None:
-        """Breadth-first search for the shortest path between source and target entities."""
+        """Return a shortest path, ignoring edge direction, or ``None``.
+
+        ``max_depth`` is limited to 1-5, and only the 100 most confident edges
+        of each entity are followed.
+        """
         if not isinstance(tenant_id, uuid.UUID) or not isinstance(source_id, uuid.UUID) or not isinstance(target_id, uuid.UUID):
             raise ValidationException(
                 message="IDs must be valid UUIDs",
@@ -120,7 +108,7 @@ class GraphTraversalService:
 
         max_depth = max(1, min(max_depth, 5))
 
-        # BFS Queue holds tuples of (current_entity_id, list_of_node_ids, list_of_relationships)
+        # Each item: the entity, the entity ids up to it, the relationships up to it.
         queue: deque[tuple[uuid.UUID, list[uuid.UUID], list[GraphRelationship]]] = deque(
             [(source_id, [source_id], [])]
         )
@@ -144,11 +132,9 @@ class GraphTraversalService:
                 if nxt_id == target_id:
                     final_node_ids = path_node_ids + [target_id]
                     final_rels = path_rels + [rel]
-                    nodes_objs: list[GraphEntity] = []
-                    for nid in final_node_ids:
-                        obj = self._entity_repo.get(tenant_id=tenant_id, entity_id=nid)
-                        if obj is not None:
-                            nodes_objs.append(obj)
+                    nodes_objs = self._entity_repo.get_many(
+                        tenant_id=tenant_id, entity_ids=final_node_ids
+                    )
                     if len(nodes_objs) == len(final_node_ids):
                         return GraphPath(
                             nodes=tuple(nodes_objs),
@@ -170,7 +156,7 @@ class GraphTraversalService:
         max_depth: int = 2,
         limit: int = 100,
     ) -> list[GraphEntity]:
-        """Find all distinct entities reachable within max_depth hops."""
+        """Return the entities within ``max_depth`` steps (1-4), nearest first."""
         if not isinstance(tenant_id, uuid.UUID) or not isinstance(entity_id, uuid.UUID):
             raise ValidationException(
                 message="IDs must be valid UUIDs",
@@ -189,9 +175,9 @@ class GraphTraversalService:
         max_depth = max(1, min(max_depth, 4))
         visited: set[uuid.UUID] = {entity_id}
         queue: deque[tuple[uuid.UUID, int]] = deque([(entity_id, 0)])
-        result_entities: list[GraphEntity] = []
+        related_ids: list[uuid.UUID] = []
 
-        while queue and len(result_entities) < limit:
+        while queue and len(related_ids) < limit:
             curr_id, depth = queue.popleft()
             if depth >= max_depth:
                 continue
@@ -204,73 +190,16 @@ class GraphTraversalService:
                 nxt_id = rel.target_entity_id if rel.source_entity_id == curr_id else rel.source_entity_id
                 if nxt_id not in visited:
                     visited.add(nxt_id)
-                    node = self._entity_repo.get(tenant_id=tenant_id, entity_id=nxt_id)
-                    if node is not None:
-                        result_entities.append(node)
-                        if len(result_entities) >= limit:
-                            break
-                        queue.append((nxt_id, depth + 1))
+                    related_ids.append(nxt_id)
+                    if len(related_ids) >= limit:
+                        break
+                    queue.append((nxt_id, depth + 1))
 
-        return result_entities
-
-    def find_connected_documents(
-        self,
-        *,
-        tenant_id: uuid.UUID,
-        entity_id: uuid.UUID,
-    ) -> list[uuid.UUID]:
-        """Discover parent document IDs connected to this entity via chunk source relationships."""
-        stmt = (
-            select(KGEntityModel.source_chunk_id)
-            .where(
-                KGEntityModel.tenant_id == tenant_id,
-                KGEntityModel.id == entity_id,
-            )
-        )
-        chunk_id = self._db.execute(stmt).scalar_one_or_none()
-        if not chunk_id:
-            return []
-
-        from src.ingestion.infrastructure.models import DocumentChunkModel
-        doc_stmt = (
-            select(DocumentChunkModel.document_id)
-            .where(
-                DocumentChunkModel.tenant_id == tenant_id,
-                DocumentChunkModel.id == chunk_id,
-            )
-        )
-        doc_id = self._db.execute(doc_stmt).scalar_one_or_none()
-        return [doc_id] if doc_id else []
-
-    def find_dependencies(
-        self,
-        *,
-        tenant_id: uuid.UUID,
-        entity_id: uuid.UUID,
-    ) -> list[GraphEntity]:
-        """Find entities connected via DEPENDS_ON or USES relationships."""
-        deps: list[GraphEntity] = []
-        for rel_type in [RelationshipType.DEPENDS_ON, RelationshipType.USES]:
-            neighbors = self.find_neighbors(
-                tenant_id=tenant_id,
-                entity_id=entity_id,
-                direction="outgoing",
-                relationship_type=rel_type,
-            )
-            deps.extend(neighbors)
-
-        # Deduplicate
-        seen: set[uuid.UUID] = set()
-        unique_deps: list[GraphEntity] = []
-        for d in deps:
-            if d.id not in seen:
-                seen.add(d.id)
-                unique_deps.append(d)
-        return unique_deps
+        return self._entity_repo.get_many(tenant_id=tenant_id, entity_ids=related_ids)
 
 
 class GraphSearchService:
-    """Service providing search capabilities over a tenant's Knowledge Graph."""
+    """Searches entities and relationships."""
 
     def __init__(self, db: Session) -> None:
         self._db = db
@@ -286,7 +215,7 @@ class GraphSearchService:
         limit: int = 50,
         offset: int = 0,
     ) -> Sequence[GraphEntity]:
-        """Search entities by substring name and/or entity type."""
+        """Search entities by a part of the name, by type, or both."""
         return self._entity_repo.search(
             tenant_id=tenant_id,
             query=query,
@@ -303,7 +232,7 @@ class GraphSearchService:
         relationship_type: RelationshipType | str | None = None,
         limit: int = 50,
     ) -> Sequence[GraphRelationship]:
-        """List or search relationships for a tenant."""
+        """List relationships, of one entity or of the whole tenant."""
         if entity_id is not None:
             if isinstance(relationship_type, str):
                 try:
@@ -339,7 +268,7 @@ class GraphSearchService:
         entity_type: EntityType | str | None = None,
         limit: int = 50,
     ) -> dict[str, Any]:
-        """Search graph entities and their associated relationships."""
+        """Return the matching entities and up to 20 relationships of each."""
         entities = self.search_entities(
             tenant_id=tenant_id,
             query=query,

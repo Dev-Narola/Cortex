@@ -33,10 +33,10 @@ class TestConversationLLMProviderFactory:
         """``LLM_PROVIDER=openai`` returns the
         :class:`OpenAIProvider`.
         """
-        from src.core import dependencies as deps_mod
         from src.conversation.infrastructure.llm.openai import (
             OpenAIProvider,
         )
+        from src.core import dependencies as deps_mod
 
         monkeypatch.setattr(
             deps_mod,
@@ -53,10 +53,10 @@ class TestConversationLLMProviderFactory:
         """``LLM_PROVIDER=nvidia`` returns the
         :class:`NVIDIAProvider`.
         """
-        from src.core import dependencies as deps_mod
         from src.conversation.infrastructure.llm.nvidia import (
             NVIDIAProvider,
         )
+        from src.core import dependencies as deps_mod
 
         monkeypatch.setattr(
             deps_mod,
@@ -93,13 +93,13 @@ class TestConversationLLMProviderFactory:
         is required to swap — that's the whole point
         of the factory.
         """
-        from src.core import dependencies as deps_mod
         from src.conversation.infrastructure.llm.nvidia import (
             NVIDIAProvider,
         )
         from src.conversation.infrastructure.llm.openai import (
             OpenAIProvider,
         )
+        from src.core import dependencies as deps_mod
 
         monkeypatch.setattr(
             deps_mod,

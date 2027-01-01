@@ -13,7 +13,6 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from src.identity.domain.entities import Tenant
 from src.core.database import Base
 
 
@@ -22,7 +21,6 @@ def db_session():
     """Yield a SQLAlchemy session backed by an in-memory SQLite DB."""
     # Import models so they register on `Base.metadata` before we
     # create the schema.
-    from src.identity.infrastructure import models  # noqa: F401
 
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine)
@@ -34,6 +32,3 @@ def db_session():
         session.close()
         Base.metadata.drop_all(engine)
         engine.dispose()
-        # Tests can create Tenant entities and they land in the
-        # in-process slug registry; clear it so order is irrelevant.
-        Tenant.reset_slug_registry()

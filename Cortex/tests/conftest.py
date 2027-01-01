@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import sqlite3
 import sys
 from pathlib import Path
 from unittest.mock import AsyncMock
@@ -14,16 +16,39 @@ _SRC_PARENT = Path(__file__).resolve().parent.parent / "src"
 if str(_SRC_PARENT.parent) not in sys.path:
     sys.path.insert(0, str(_SRC_PARENT.parent))
 
+# bcrypt at the production cost takes ~250 ms per hash; the suite makes hundreds.
+os.environ.setdefault("PASSWORD_BCRYPT_ROUNDS", "4")
+
 import pytest  # noqa: E402
 import pytest_asyncio  # noqa: E402
 import redis.asyncio as redis  # noqa: E402
 from httpx import ASGITransport, AsyncClient  # noqa: E402
+from sqlalchemy import event  # noqa: E402
+from sqlalchemy.engine import Engine  # noqa: E402
 from sqlalchemy.ext.asyncio import AsyncSession  # noqa: E402
 
-from src.main import app  # noqa: E402
+import src.models  # noqa: E402, F401
 from src.core.config import Settings  # noqa: E402
 from src.core.database import get_db as get_db_dep  # noqa: E402
 from src.core.redis_client import get_redis as get_redis_dep  # noqa: E402
+from src.main import app  # noqa: E402
+
+
+@event.listens_for(Engine, "connect")
+def _sqlite_leaves_transactions_to_us(connection, _record):
+    if isinstance(connection, sqlite3.Connection):
+        connection.isolation_level = None
+
+
+@event.listens_for(Engine, "begin")
+def _sqlite_begins_like_postgres(connection):
+    """By itself pysqlite commits a savepoint's rows at once, so a test would not
+    notice a missing ``commit()`` after an audit or usage record."""
+    if connection.dialect.name != "sqlite":
+        return
+    # Sessions that share one in-memory connection also share its transaction.
+    if not getattr(connection.connection.driver_connection, "in_transaction", False):
+        connection.exec_driver_sql("BEGIN")
 
 
 @pytest.fixture
@@ -37,14 +62,10 @@ def settings():
         APP_DESCRIPTION="Test App Description",
         DEBUG=True,
         ENVIRONMENT="testing",
-        HOST="0.0.0.0",
-        PORT=8000,
-        WORKERS=1,
         API_V1_PREFIX="/api/v1",
         SECRET_KEY="test-secret-key",
         ACCESS_TOKEN_EXPIRE_MINUTES=30,
         OPENAI_API_KEY=None,
-        AWS_REGION=None,
         S3_BUCKET=None,
         LOG_FORMAT="",
     )

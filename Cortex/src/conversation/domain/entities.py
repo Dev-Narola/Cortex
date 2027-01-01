@@ -1,17 +1,7 @@
-"""
-Pure-Python domain entities for the conversation bounded context.
+"""Conversations, their messages and the citations of an answer.
 
-Three entities:
-
-* ``Conversation``  — a thread owned by a single user inside a tenant.
-* ``Message``       — one turn inside a conversation.
-* ``Citation``      — a single source backing a citation marker in an
-  assistant message.
-
-Per the project's hexagonal layout, no entity in this file imports
-from FastAPI, SQLAlchemy, or any infrastructure concern. The business
-rules enforced here must hold in unit tests exactly as they hold in
-production.
+Plain Python: this module must not import FastAPI, SQLAlchemy or any other
+infrastructure.
 """
 
 from __future__ import annotations
@@ -22,57 +12,27 @@ from datetime import UTC, datetime
 from enum import Enum
 from typing import ClassVar
 
-from src.shared.exceptions import NotFoundException, ValidationException
+from src.shared.exceptions import ValidationException
 
 
-# ---------------------------------------------------------------------------
-# Enums
-# ---------------------------------------------------------------------------
-
-
-class MessageRole(str, Enum):  # noqa: UP042 - intentional str-Enum for JSON
-    """
-    Role a message plays in a conversation.
-
-    V3 supports ``user`` / ``assistant`` / ``system``. ``tool`` is
-    reserved for V6 (agentic tool calling) and lives in the same
-    enum so the persistence layer can already accept the value —
-    a real production deployment just needs to flip the check.
-    """
-
+class MessageRole(str, Enum):
     USER = "user"
     ASSISTANT = "assistant"
     SYSTEM = "system"
-    TOOL = "tool"  # V6-only
-
-
-# ---------------------------------------------------------------------------
-# Citation
-# ---------------------------------------------------------------------------
+    TOOL = "tool"  # not used: the messages table does not accept it
 
 
 @dataclass(frozen=True)
 class Citation:
-    """
-    A single source backing a citation in an assistant message.
-
-    ``frozen=True`` so a citation is immutable once it leaves the
-    RAG service. ``document_id`` and ``chunk_id`` together let the
-    UI render a deep-link to the exact excerpt; ``document_title``
-    and ``chunk_index`` are kept on the citation so the response
-    payload is self-contained (no extra round-trip).
-    """
+    """One source of an answer, with all that the client needs to show it."""
 
     document_id: uuid.UUID
     chunk_id: uuid.UUID
     document_title: str
     chunk_index: int
-    # Optional relevance score so the response can sort citations
-    # by how strongly they support the answer. Populated by the
-    # search service; zero for fallback (no reranker / fused) results.
+    # Relevance score from search.
     score: float = 0.0
-    # Short excerpt of the cited chunk, for the side panel. Optional
-    # so existing call sites that don't extract it keep working.
+    # The start of the chunk's text, for the source card.
     excerpt: str | None = None
 
     def __post_init__(self) -> None:
@@ -112,29 +72,12 @@ class Citation:
         }
 
 
-# ---------------------------------------------------------------------------
-# Message
-# ---------------------------------------------------------------------------
-
-
 @dataclass(eq=False)
 class Message:
-    """
-    One turn inside a conversation.
+    """One turn of a conversation.
 
-    Business rules:
-
-    * ``role`` is one of the documented ``MessageRole`` values.
-    * ``content`` is a non-empty string.
-    * ``conversation_id`` and ``tenant_id`` are UUIDs and agree
-      (the message belongs to the same tenant as its parent
-      conversation).
-    * ``token_count`` is ``>= 0``.
-    * ``retrieved_chunk_ids`` is the list of chunk UUIDs the RAG
-      pipeline retrieved and used to ground the answer; the
-      ``Citation`` list is derived from this in the application
-      layer. The IDs themselves are not validated here — that's
-      the citation-validation step in the answer service.
+    ``retrieved_chunk_ids`` are the chunks that an answer cites. The first one is the
+    source of the marker [1], and so on.
     """
 
     conversation_id: uuid.UUID
@@ -145,13 +88,10 @@ class Message:
     token_count: int = 0
     retrieved_chunk_ids: list[uuid.UUID] = field(default_factory=list)
     model_name: str | None = None
-    cost_usd: float | None = None
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
     _CONTENT_MIN_LENGTH: ClassVar[int] = 1
-    _CONTENT_MAX_LENGTH: ClassVar[int] = 64_000  # generous; the LLM caps it
-
-    # ---------- factory helpers ----------
+    _CONTENT_MAX_LENGTH: ClassVar[int] = 64_000
 
     @classmethod
     def create(
@@ -164,7 +104,7 @@ class Message:
         token_count: int = 0,
         retrieved_chunk_ids: list[uuid.UUID] | None = None,
         model_name: str | None = None,
-        cost_usd: float | None = None,
+        id: uuid.UUID | None = None,
     ) -> Message:
         return cls(
             conversation_id=conversation_id,
@@ -174,7 +114,7 @@ class Message:
             token_count=token_count,
             retrieved_chunk_ids=list(retrieved_chunk_ids or []),
             model_name=model_name,
-            cost_usd=cost_usd,
+            id=id or uuid.uuid4(),
         )
 
     @classmethod
@@ -189,10 +129,8 @@ class Message:
         token_count: int,
         retrieved_chunk_ids: list[uuid.UUID],
         model_name: str | None,
-        cost_usd: float | None,
         created_at: datetime,
     ) -> Message:
-        """Reconstruct a Message from a persistence-layer row."""
         instance = object.__new__(cls)
         object.__setattr__(instance, "id", id)
         object.__setattr__(
@@ -216,11 +154,8 @@ class Message:
             [cls._validate_uuid(cid, field="retrieved_chunk_id") for cid in retrieved_chunk_ids],
         )
         object.__setattr__(instance, "model_name", model_name)
-        object.__setattr__(instance, "cost_usd", cost_usd)
         object.__setattr__(instance, "created_at", cls._validate_timestamp(created_at))
         return instance
-
-    # ---------- validation ----------
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -236,8 +171,6 @@ class Message:
             self, "token_count",
             self._validate_non_negative_int(self.token_count, field="token_count"),
         )
-        # ``retrieved_chunk_ids`` is a list — defensive copy and
-        # element validation. Each element is a UUID.
         object.__setattr__(
             self,
             "retrieved_chunk_ids",
@@ -331,8 +264,6 @@ class Message:
             )
         return value
 
-    # ---------- identity ----------
-
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Message):
             return NotImplemented
@@ -342,25 +273,11 @@ class Message:
         return hash(self.id)
 
 
-# ---------------------------------------------------------------------------
-# Conversation
-# ---------------------------------------------------------------------------
-
-
 @dataclass(eq=False)
 class Conversation:
-    """
-    A chat thread inside a tenant.
+    """A chat thread of one user.
 
-    Business rules:
-
-    * ``tenant_id`` and ``user_id`` are UUIDs.
-    * ``title`` is non-empty (the V3 service auto-generates it from
-      the first user message; callers can rename later).
-    * ``summary`` is optional and has a length cap to keep the
-      ContextWindowManager's accounting honest.
-    * ``created_at`` and ``updated_at`` are timezone-aware.
-    * ``updated_at`` is bumped automatically by any mutating method.
+    ``summary`` stands for the old turns that no longer fit into a prompt.
     """
 
     tenant_id: uuid.UUID
@@ -373,8 +290,6 @@ class Conversation:
 
     _TITLE_MAX_LENGTH: ClassVar[int] = 512
     _SUMMARY_MAX_LENGTH: ClassVar[int] = 2048
-
-    # ---------- factory ----------
 
     @classmethod
     def create(
@@ -427,8 +342,6 @@ class Conversation:
         )
         cls._validate_timestamp_order(created_at, updated_at)
         return instance
-
-    # ---------- validation ----------
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -532,20 +445,12 @@ class Conversation:
                 data={"field": "updated_at"},
             )
 
-    # ---------- mutators ----------
-
     def _touch(self) -> None:
         object.__setattr__(self, "updated_at", datetime.now(UTC))
 
     def rename(self, new_title: str) -> None:
         object.__setattr__(self, "title", self._validate_title(new_title))
         self._touch()
-
-    def set_summary(self, new_summary: str | None) -> None:
-        object.__setattr__(self, "summary", self._validate_summary(new_summary))
-        self._touch()
-
-    # ---------- identity ----------
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Conversation):
@@ -557,8 +462,3 @@ class Conversation:
 
 
 __all__ = ["Citation", "Conversation", "Message", "MessageRole"]
-
-# Re-export the shared NotFoundException so callers can ``from
-# src.conversation.domain.entities import NotFoundException`` if
-# they prefer a single import. No-op when already imported.
-_ = NotFoundException

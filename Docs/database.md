@@ -1,302 +1,101 @@
-# database.md — Cortex
+# Database
 
-Companion to `cortex-engineering-blueprint.md`. This is the column-by-column database reference plus every API endpoint, documented against which tables it reads and writes.
+Cortex keeps all its data in one PostgreSQL 16 database with the `pgvector` extension. This page describes the tables, the indexes that matter, and how the schema changes.
 
-**Conventions used throughout:** every tenant-scoped table has a `NOT NULL tenant_id` with no exceptions — a null tenant_id is the single most dangerous bug class in a multi-tenant system. Primary keys are UUIDs. Timestamps are `timestamptz`. Enum-like columns are enforced with `CHECK` constraints, not free text.
+The tables are defined in Python in the `models.py` file of each module, and `Cortex/src/models.py` imports them all. Alembic migrations in `Cortex/alembic/versions` make the real schema.
 
----
+## Why one database
 
-## 1. Database Tables
+A document, its chunks and their vectors belong together. In one database they are deleted together, in one transaction, and the same `WHERE tenant_id = ...` protects all of them. A separate vector database would need its own backup, its own access rules, and a way to repair the two when they disagree. The reasons are in [ADR 0015](adr/0015-pgvector-over-dedicated-vector-database.md).
 
-### `tenants`
-The root of all tenant-scoped data — every other table traces back here.
+## Rules for every table
 
-| Column | Type | Meaning / usage |
+- Every row that belongs to a workspace has a `tenant_id` that cannot be null. Every query filters on it ([ADR 0006](adr/0006-tenant-scoped-data-access.md)).
+- Ids are random UUIDs, so an id does not tell how many rows exist.
+- Times are stored with a time zone, in UTC.
+- A `CHECK` rule in the database guards the fixed lists of values in `documents`, `conversation_messages`, `usage_events` and `audit_log`. In the other tables, such as `users.role`, only the application checks them.
+
+## Identity tables
+
+**`tenants`**: a workspace. `slug` is unique and used at login. `plan` (`free`, `pro`, `enterprise`) is stored, but no limit depends on it. `settings` is JSON.
+
+**`users`**: `tenant_id`, `email`, `password_hash` (bcrypt), `role` (`viewer`, `member`, `admin`, `owner`), `is_active`, `last_login`. An e-mail address is unique **inside one workspace**, so one person can have an account in two workspaces.
+
+**`api_keys`**: `key_lookup` is the SHA-256 of the key and has a unique index, so one query finds a key. `key_hash` is a bcrypt hash. `scopes` holds `documents:read`, `documents:write` or both. `created_by` is the user who made the key. `rate_limit_per_min` is optional. `revoked_at` is set when the key is switched off.
+
+**`tenant_limits`**: an optional row that changes the limits of one workspace: `requests_per_minute`, `token_limit` (per month) and `agent_execution_limit` (per hour).
+
+## Document tables
+
+**`documents`**: one row for each file or web page. `source_type` is `upload`, `url` or `api`. `status` is `pending`, `parsing`, `chunking`, `embedding`, `indexed` or `failed`. `storage_uri` points to the file in S3; the database never holds the file. `version` goes up when a document is processed again. `last_error` holds the reason of a failure. `created_by` uses `ON DELETE RESTRICT`: a user with documents cannot be deleted.
+
+**`document_chunks`**: the pieces that search reads.
+
+| Column | Meaning |
+|---|---|
+| `content` | The text |
+| `chunk_index` | Position in the document. Unique inside the document |
+| `token_count` | Size in tokens |
+| `metadata` | Heading path, parser name, document version, page count of a PDF |
+| `embedding` | `halfvec(2048)`: 2,048 numbers in 16-bit form |
+| `embedding_model` | The model that made the vector |
+| `tsv` | Words for keyword search. A database trigger fills it from `content` |
+
+**`document_processing_attempts`**: one row for each time the worker tried a document, with the start, the end and the error.
+
+## Chat tables
+
+**`conversations`**: `user_id` is the owner, and only the owner can read it. `summary` is the short text that replaces old messages. `summarized_through` is the time of the last message in that summary.
+
+**`conversation_messages`**: `role` is `user`, `assistant` or `system`. `retrieved_chunk_ids` lists the chunks that the answer used, so sources still work after a reload. `cost_usd` exists but nothing fills it; cost is in `usage_events`.
+
+## Agent tables
+
+**`agents`**: name, prompt, model and settings. Deleting an agent sets `deleted_at`, because its runs must stay readable. The name of a deleted agent can be used again: the unique index covers only rows where `deleted_at IS NULL`.
+
+**`agent_runs`**: `input`, `output`, `status`, `steps` (JSON, one item for each model turn or tool call) and `total_tokens`. There is no separate table for tool calls.
+
+## Knowledge graph tables
+
+**`kg_entities`** (nodes) are unique by workspace, name and type. **`kg_relations`** (edges) are unique by source, target and type. See [knowledge_graph.md](knowledge_graph.md).
+
+## Record tables
+
+**`usage_events`**: one row for each model call, with tokens and cost ([ADR 0023](adr/0023-usage-events-and-cost-model.md)).
+
+**`audit_log`**: who did what. Two triggers reject `UPDATE`, `DELETE` and `TRUNCATE`, so not even the application can change history. A side effect, on purpose: a workspace that has audit rows cannot be deleted, because deleting it would delete them. Set `is_active` to false instead.
+
+## Tables that nothing uses
+
+`tools`, `mcp_clients` and `mcp_sessions` are in the database, but no code reads or writes them. They come from an older design. They were left in place so that no migration deletes data.
+
+## Indexes that matter
+
+| Index | Table | Why |
 |---|---|---|
-| id | uuid, PK | Unique workspace identifier, referenced by every tenant-scoped table |
-| name | text | Display name shown in the UI top bar |
-| plan | enum (free/pro/enterprise) | Determines rate limits and feature access |
-| settings | jsonb | Per-tenant config (default LLM/embedding model, retention policy) without needing a migration per new setting |
-| created_at | timestamptz | When the workspace was created |
+| `ix_document_chunks_embedding` | `document_chunks` | HNSW, cosine, `m = 16`, `ef_construction = 64`. Finds near vectors without reading all of them |
+| `document_chunks_tsv_gin_idx` | `document_chunks` | GIN. Finds chunks by word |
+| `ix_document_chunks_tenant_document` | `document_chunks` | Chunks of one document |
+| `uq_api_keys_key_lookup` | `api_keys` | One lookup for each API request |
+| `ix_users_email` | `users` | Login without a workspace name |
+| `ix_kg_relations_target_entity_id` | `kg_relations` | Edges that point **at** an entity |
 
----
+The HNSW index covers all workspaces together, and the `tenant_id` filter runs after it. A small workspace next to a big one could then get too few results. So each vector query sets `hnsw.iterative_scan = strict_order`, which makes the index continue until it has enough rows. A test in `Cortex/tests/live/test_postgres_live.py` checks this case.
 
-### `users`
-| Column | Type | Meaning / usage |
-|---|---|---|
-| id | uuid, PK | Unique user identifier |
-| tenant_id | uuid, FK → tenants.id | Which workspace this user belongs to — the starting scope for every "my data" query |
-| email | text, unique per tenant | Login identifier |
-| hashed_password | text | Argon2/bcrypt hash — the raw password is never stored |
-| role | enum (owner/admin/member/viewer) | Drives every RBAC check on protected endpoints |
-| created_at | timestamptz | Account creation time |
+`halfvec` is used because `pgvector` can index a normal `vector` only up to 2,000 dimensions, and the embedding model returns 2,048.
 
-**Indexes:** unique `(tenant_id, email)`.
+## Changing the schema
 
----
+1. Change the model in the module's `models.py`.
+2. Add a migration in `Cortex/alembic/versions`. The newest one today is `w5_run_text_and_indexes`.
+3. Run `alembic upgrade head` in `Cortex/`.
 
-### `api_keys`
-| Column | Type | Meaning / usage |
-|---|---|---|
-| id | uuid, PK | Key identifier |
-| tenant_id | uuid, FK | Owning workspace |
-| key_hash | text | Hash of the actual key — the raw key is shown once at creation and never stored again |
-| name | text | Human label so a tenant can tell keys apart ("CI pipeline key") |
-| scopes | jsonb | Array of permissions this key can exercise, e.g. `["search:read","documents:write"]` |
-| rate_limit_per_min | int | Per-key override of the tenant's default rate limit |
-| last_used_at | timestamptz, nullable | Updated on every authenticated request — surfaces stale/unused keys |
-| revoked_at | timestamptz, nullable | Soft-revocation marker; null means the key is active |
+In production the API container runs `alembic upgrade head` when it starts. The worker does not, because two migrations at the same time could collide. CI runs every migration on a real PostgreSQL: up, four steps down, and up again.
 
-**Indexes:** unique `(tenant_id, key_hash)`.
+**Migrations must only add things.** A rollback of the code does not roll back the database, so old code must be able to use the newer schema. Remove a column in a later release, when no version still reads it.
 
----
+Changing the embedding model is special: old and new vectors cannot be compared. It needs a migration that clears the vectors, and then `Cortex/scripts/reembed.py`. See [ADR 0032](adr/0032-provider-recovery-halfvec-llm-reranker.md).
 
-### `documents`
-| Column | Type | Meaning / usage |
-|---|---|---|
-| id | uuid, PK | Document identifier |
-| tenant_id | uuid, FK | Owning workspace |
-| source_type | enum (upload/url/api) | How the document entered the system |
-| title | text | Display name — filename or scraped page title |
-| storage_uri | text | Pointer to the raw file in S3; the database never stores file bytes |
-| mime_type | text | Determines which parser handles it (PDF vs DOCX vs plain text) |
-| status | enum (pending/parsing/chunking/embedding/indexed/failed) | Drives the UI status badge and the worker's polling query |
-| version | int | Increments on reprocessing so old chunks are cleanly superseded |
-| created_by | uuid, FK → users.id | Who uploaded it — audit trail |
-| created_at | timestamptz | Upload time |
+## Connections
 
-**Indexes:** `(tenant_id, created_at)` for paginated listing; partial index on `WHERE status != 'indexed'` for efficient worker polling.
-
----
-
-### `document_chunks`
-| Column | Type | Meaning / usage |
-|---|---|---|
-| id | uuid, PK | Chunk identifier |
-| document_id | uuid, FK → documents.id | Parent document |
-| tenant_id | uuid, FK (denormalized) | Duplicated from the parent document specifically to avoid a join on every retrieval query, which runs on the hot path |
-| content | text | The chunked text — what gets embedded and what's shown as the citation excerpt |
-| tsv | tsvector, generated | Precomputed full-text search vector over `content` — powers the keyword half of hybrid search |
-| token_count | int | Used to budget the context window when assembling retrieved chunks into a prompt |
-| chunk_index | int | Position within the parent document, so the UI can show chunks in original reading order |
-| embedding | vector(1536) | Semantic embedding — powers the vector half of hybrid search |
-| metadata | jsonb | Page number, section heading, or other parser-supplied context shown alongside the citation |
-| created_at | timestamptz | Chunk creation time |
-
-**Indexes:** HNSW on `embedding`; GIN on `tsv`; `(tenant_id, document_id)`.
-
----
-
-### `kg_entities`
-| Column | Type | Meaning / usage |
-|---|---|---|
-| id | uuid, PK | Entity identifier |
-| tenant_id | uuid, FK | Owning workspace |
-| name | text | Display name ("Acme Corp", "Q3 Roadmap") |
-| entity_type | text | Category (person/organization/concept/date/…) — styles the graph node differently per type |
-| canonical_id | uuid, nullable, self-FK | Points to a "primary" entity record when the same real-world thing appears under different names, so duplicates resolve to one graph node |
-| source_chunk_id | uuid, FK → document_chunks.id | Where this entity was extracted from — traceability back to source text |
-
----
-
-### `kg_relations`
-| Column | Type | Meaning / usage |
-|---|---|---|
-| id | uuid, PK | Relation identifier |
-| tenant_id | uuid, FK | Owning workspace |
-| source_entity_id | uuid, FK → kg_entities.id | One end of the edge |
-| target_entity_id | uuid, FK → kg_entities.id | Other end of the edge |
-| relation_type | text | The label on the edge ("works at", "mentions", "supersedes") |
-| confidence | float | Extraction model's confidence — used to filter low-quality edges out of the graph view |
-| source_chunk_id | uuid, FK | Traceability back to the text that produced this relation |
-
----
-
-### `conversations`
-| Column | Type | Meaning / usage |
-|---|---|---|
-| id | uuid, PK | Conversation identifier |
-| tenant_id | uuid, FK | Owning workspace |
-| user_id | uuid, FK → users.id | Who owns this conversation |
-| title | text | Auto-generated from the first message, or renamed by the user |
-| created_at | timestamptz | Start time |
-
----
-
-### `messages`
-| Column | Type | Meaning / usage |
-|---|---|---|
-| id | uuid, PK | Message identifier |
-| conversation_id | uuid, FK | Parent conversation |
-| role | enum (user/assistant/tool) | Who or what produced this message |
-| content | text | The message body |
-| retrieved_chunk_ids | jsonb | Array of `document_chunks.id` retrieved and used to ground this specific assistant answer — this is exactly what powers the citation panel in the UI |
-| token_usage | jsonb | Prompt/completion token counts for this message, rolled up into `usage_events` |
-| created_at | timestamptz | Message time |
-
-**Indexes:** `(conversation_id, created_at)` for ordered retrieval.
-
----
-
-### `agent_runs`
-| Column | Type | Meaning / usage |
-|---|---|---|
-| id | uuid, PK | Run identifier |
-| tenant_id | uuid, FK | Owning workspace |
-| conversation_id | uuid, FK, nullable | Set if the run happened inside a chat; null for a standalone/API-triggered run |
-| goal | text | The objective given to the agent |
-| status | enum (running/completed/failed) | Current run state |
-| started_at / completed_at | timestamptz | Used to compute latency and enforce the max-time budget |
-
----
-
-### `tool_calls`
-| Column | Type | Meaning / usage |
-|---|---|---|
-| id | uuid, PK | Call identifier |
-| agent_run_id | uuid, FK | Parent run |
-| tool_name | text | Which tool was invoked ("search_knowledge_base", "calculator", …) |
-| input | jsonb | Arguments passed to the tool |
-| output | jsonb | What the tool returned |
-| latency_ms | int | Per-tool performance tracking |
-| status | enum (success/error) | Outcome of this specific call |
-| created_at | timestamptz | Call time |
-
----
-
-### `usage_events`
-| Column | Type | Meaning / usage |
-|---|---|---|
-| id | uuid, PK | Event identifier |
-| tenant_id | uuid, FK | Owning workspace |
-| event_type | enum (embedding/completion/rerank/storage) | What kind of billable activity occurred |
-| units | numeric | Quantity — meaning depends on `event_type` (tokens, MB stored, calls) |
-| cost_usd | numeric | Estimated cost of this event, rolled up for the Usage & Billing screen |
-| created_at | timestamptz | Event time — table is partitioned by month once volume justifies it |
-
----
-
-### `audit_log`
-| Column | Type | Meaning / usage |
-|---|---|---|
-| id | uuid, PK | Log entry identifier |
-| tenant_id | uuid, FK | Owning workspace |
-| actor_user_id | uuid, FK, nullable | Who did it, if a human |
-| actor_api_key_id | uuid, FK, nullable | Or which API key did it, if programmatic |
-| action | text | What happened, e.g. `document.deleted`, `api_key.created` |
-| resource_type / resource_id | text | What it happened to |
-| ip_address | text | Origin of the request, for security review |
-| created_at | timestamptz | Append-only — never updated or deleted |
-
----
-
-## 2. Entity Relationships
-
-```mermaid
-erDiagram
-    TENANTS ||--o{ USERS : has
-    TENANTS ||--o{ API_KEYS : has
-    TENANTS ||--o{ DOCUMENTS : owns
-    TENANTS ||--o{ CONVERSATIONS : owns
-    TENANTS ||--o{ AGENT_RUNS : owns
-    TENANTS ||--o{ USAGE_EVENTS : tracks
-    TENANTS ||--o{ AUDIT_LOG : logs
-    TENANTS ||--o{ KG_ENTITIES : owns
-    USERS ||--o{ DOCUMENTS : uploads
-    USERS ||--o{ CONVERSATIONS : starts
-    DOCUMENTS ||--o{ DOCUMENT_CHUNKS : "split into"
-    DOCUMENT_CHUNKS ||--o{ KG_ENTITIES : "source of"
-    KG_ENTITIES ||--o{ KG_RELATIONS : "source or target"
-    CONVERSATIONS ||--o{ MESSAGES : contains
-    CONVERSATIONS ||--o{ AGENT_RUNS : triggers
-    AGENT_RUNS ||--o{ TOOL_CALLS : performs
-```
-
----
-
-## 3. API Endpoints
-
-Every endpoint below is documented with what it does and exactly which tables it reads and writes.
-
-### Auth & Identity
-
-| Endpoint | Purpose | Auth | Tables |
-|---|---|---|---|
-| `POST /auth/register` | Create a user account (and a tenant, if this is a fresh signup) | None | Writes `users`, `tenants` |
-| `POST /auth/login` | Authenticate, issue a JWT | None | Reads `users` |
-| `POST /auth/refresh` | Exchange a refresh token for a new access token | Refresh token | Reads `users` |
-| `POST /tenants` | Create a new workspace; caller becomes owner | JWT | Writes `tenants`, `users` |
-| `GET /tenants/me` | Get the current workspace's profile/settings | JWT / API key | Reads `tenants` |
-| `PATCH /tenants/me` | Update workspace name/settings | JWT (owner/admin) | Writes `tenants` |
-| `GET /tenants/me/usage` | Usage/cost summary for the current period | JWT / API key | Reads `usage_events` (aggregated) |
-| `POST /users/invite` | Invite a teammate by email with a role | JWT (owner/admin) | Writes `users` |
-| `PATCH /users/{id}/role` | Change a member's role | JWT (owner/admin) | Writes `users` |
-| `DELETE /users/{id}` | Remove a member from the workspace | JWT (owner/admin) | Writes `users` |
-| `POST /api-keys` | Generate a key (raw value returned once) | JWT (owner/admin) | Writes `api_keys` |
-| `GET /api-keys` | List keys, masked | JWT | Reads `api_keys` |
-| `DELETE /api-keys/{id}` | Revoke a key | JWT (owner/admin) | Writes `api_keys` (sets `revoked_at`) |
-
-### Documents & Ingestion
-
-| Endpoint | Purpose | Auth | Tables |
-|---|---|---|---|
-| `POST /documents` | Upload a file or submit a URL; returns immediately, ingestion runs async | JWT / API key | Writes `documents` (status=pending); worker later writes `document_chunks` |
-| `GET /documents` | Paginated list of the tenant's documents | JWT / API key | Reads `documents` |
-| `GET /documents/{id}` | Document detail + metadata | JWT / API key | Reads `documents` |
-| `GET /documents/{id}/status` | Poll ingestion status | JWT / API key | Reads `documents.status` |
-| `POST /documents/{id}/reprocess` | Retry a failed ingestion idempotently | JWT | Writes `documents` (version++), `document_chunks` |
-| `DELETE /documents/{id}` | Delete a document | JWT (member+) | Writes `documents`; cascades to `document_chunks`, `kg_entities` |
-
-### Search & Retrieval
-
-| Endpoint | Purpose | Auth | Tables |
-|---|---|---|---|
-| `POST /search` | Hybrid (keyword + vector) search over the tenant's chunks | JWT / API key | Reads `document_chunks` (`tsv` + `embedding`); writes `usage_events` |
-| `POST /search/rerank` | Rerank a candidate set of chunks against a query | JWT / API key | Reads `document_chunks`; writes `usage_events` |
-
-### Conversations & Chat
-
-| Endpoint | Purpose | Auth | Tables |
-|---|---|---|---|
-| `POST /conversations` | Start a new conversation | JWT | Writes `conversations` |
-| `GET /conversations` | List a user's conversations | JWT | Reads `conversations` |
-| `GET /conversations/{id}` | Conversation + its messages | JWT | Reads `conversations`, `messages` |
-| `POST /conversations/{id}/messages` | Send a message; triggers retrieval + generation | JWT / API key | Writes `messages` (user + assistant); reads `document_chunks`; writes `usage_events` |
-| `DELETE /conversations/{id}` | Delete a conversation | JWT | Writes `conversations`; cascades to `messages` |
-| `WS /ws/conversations/{id}` | Stream tokens live; push ingestion status updates | JWT (token param) | Writes `messages` once the streamed response completes |
-
-### Agents
-
-| Endpoint | Purpose | Auth | Tables |
-|---|---|---|---|
-| `POST /agents/runs` | Start a multi-step agent run | JWT / API key | Writes `agent_runs` |
-| `GET /agents/runs/{id}` | Get run status/result | JWT / API key | Reads `agent_runs` |
-| `GET /agents/runs/{id}/tool-calls` | Get the step-by-step trace | JWT / API key | Reads `tool_calls` |
-
-### Knowledge Graph
-
-| Endpoint | Purpose | Auth | Tables |
-|---|---|---|---|
-| `GET /kg/entities/{id}` | Entity detail | JWT / API key | Reads `kg_entities` |
-| `GET /kg/entities/{id}/relations` | An entity's relationships | JWT / API key | Reads `kg_relations` |
-| `POST /kg/query` | Flexible graph traversal query | JWT / API key | Reads `kg_entities`, `kg_relations` |
-| `POST /graphql` | Cross-entity traversal (documents ↔ chunks ↔ entities) in one query | JWT / API key | Reads `kg_entities`, `kg_relations`, `documents`, `document_chunks`, shape depends on the query |
-
-### MCP Server
-
-| Tool | Purpose | Auth | Tables |
-|---|---|---|---|
-| `search_knowledge_base` | Same logic as `POST /search`, exposed to MCP clients | Tenant-scoped OAuth | Reads `document_chunks` |
-| `ask_knowledge_base` | Same logic as `POST /conversations/{id}/messages` | Tenant-scoped OAuth | Reads `document_chunks`; writes `messages`, `usage_events` |
-| `get_document` | Fetch a document's metadata/content | Tenant-scoped OAuth | Reads `documents`, `document_chunks` |
-| `list_recent_documents` | List recently ingested documents | Tenant-scoped OAuth | Reads `documents` |
-
-### Billing, Audit & Ops
-
-| Endpoint | Purpose | Auth | Tables |
-|---|---|---|---|
-| `GET /usage/events` | Raw usage-event list, filterable | JWT (owner/admin) | Reads `usage_events` |
-| `GET /audit-log` | Query the audit trail, filterable | JWT (owner/admin) | Reads `audit_log` |
-| `GET /health` | Liveness check | None | None |
-| `GET /health/ready` | Readiness check (DB/Redis reachable) | None | Trivial ping to `tenants` + Redis |
-| `GET /metrics` | Prometheus-format metrics | Internal / network-restricted | None — reads in-process counters, not the database |
+The API uses one synchronous and one asynchronous engine, and each has its own pool. So one API process can hold up to `2 x (DB_POOL_SIZE + DB_MAX_OVERFLOW)` connections. Production sets 5 and 5, which gives 20. PostgreSQL allows 50. Count again before you raise `API_WORKERS`. A query that waits for a lock gives up after 30 seconds.

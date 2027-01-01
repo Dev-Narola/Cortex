@@ -1,25 +1,4 @@
-"""
-REST API for the billing bounded context.
-
-The V3 plan called for ``GET /tenants/me/usage``; V4
-implements it on top of the new :class:`UsageEvent` table.
-The route lives in the billing context, not in identity,
-because usage is a billing concept (even if the data is
-about a specific tenant).
-
-V4 Phase 13 — two new endpoints:
-
-* ``GET /tenants/me/usage/summary`` — the spec-shape
-  flat summary (requests, embedding_tokens,
-  completion_input_tokens, completion_output_tokens,
-  rerank_units, estimated_cost_usd). The UI's "Usage &
-  Billing" tab consumes this shape.
-* ``GET /usage/events`` — admin/owner view of the
-  tenant's events with date filters and keyset
-  cursor pagination. Lives at the API root (not under
-  ``/tenants``) because the spec asks for the bare
-  ``/usage/events`` path.
-"""
+"""REST API for usage and cost, always for the caller's own tenant."""
 
 from __future__ import annotations
 
@@ -29,31 +8,17 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from src.billing.application.usage_service import UsageService
 from src.billing.infrastructure.repositories import UsageEventSqlRepository
-from src.core.dependencies import get_current_user, get_db
-from src.shared.exceptions import NotFoundException, UnauthorizedException
+from src.core.dependencies import get_current_user, get_db, require_admin
 
-
-# The spec routes ``/tenants/me/usage/...`` paths through
-# this router; ``/usage/events`` is mounted on a separate
-# router below so the prefix is the API root.
+# ``/usage/events`` is outside ``/tenants``, so it needs its own router.
 router = APIRouter(prefix="/tenants", tags=["billing"])
 admin_router = APIRouter(tags=["billing"])
-
-
-# --- schemas ----------------------------------------------------------------
-
-
-class UsageEntry(BaseModel):
-    event_type: str
-    unit_type: str
-    units: float
-    cost_usd: float
 
 
 class TenantUsageResponse(BaseModel):
@@ -65,21 +30,13 @@ class TenantUsageResponse(BaseModel):
 
 
 class UsageSummaryResponse(BaseModel):
-    """V4 Phase 13 spec shape.
-
-    Flat, dashboard-friendly breakdown. Each field is the
-    sum over the requested period; ``estimated_cost_usd``
-    is the sum of the per-event cost columns (it
-    intentionally does not back-derive from token counts,
-    because a future "free" event type would not need to
-    report tokens to contribute to the cost).
-    """
+    """Usage totals of a period."""
 
     period: dict[str, datetime] = Field(
         description="Inclusive lower / exclusive upper bound (UTC)."
     )
     requests: int = Field(
-        description="Count of REQUEST-type events in the period."
+        description="Model calls in the period (chat, embedding, ranking)."
     )
     embedding_tokens: int = Field(
         description="Sum of input_tokens for embedding events."
@@ -91,7 +48,7 @@ class UsageSummaryResponse(BaseModel):
         description="Sum of output_tokens for completion events."
     )
     rerank_units: int = Field(
-        description="Sum of units for rerank events (candidates)."
+        description="Ranked passages, from events of before 2027. Ranking now counts as a completion."
     )
     estimated_cost_usd: float = Field(
         description="Total cost for the period, in USD."
@@ -108,26 +65,22 @@ class UsageEventSchema(BaseModel):
     provider: str | None = None
     model: str | None = None
     resource_id: str | None = None
-    # V4 Phase 11 — token accounting.
     input_tokens: int = 0
     output_tokens: int = 0
     total_tokens: int = 0
-    # V4 Phase 12 — pricing version snapshot.
+    # The price list that gave ``cost_usd``.
     pricing_version: str | None = None
     created_at: datetime
 
 
 class UsageEventListResponse(BaseModel):
-    """Paged response for ``GET /usage/events``."""
+    """One page of usage events."""
 
     items: list[UsageEventSchema]
     next_cursor: str | None = Field(
         default=None,
         description="Opaque cursor for the next page. ``None`` if there are no more rows.",
     )
-
-
-# --- helpers ---------------------------------------------------------------
 
 
 def _build_service(db: Session) -> UsageService:
@@ -158,13 +111,7 @@ def _event_to_schema(e: Any) -> UsageEventSchema:
 
 
 def _decode_cursor(cursor: str | None) -> tuple[datetime, uuid.UUID] | None:
-    """Decode a keyset cursor of the form
-    ``base64(json({"created_at": iso, "id": uuid}))``.
-
-    Returns ``None`` for a missing / unparseable cursor
-    (the route treats that as "first page" — strict
-    pagination is overkill for a billing dashboard).
-    """
+    """Read a cursor. A missing or broken one gives ``None``: the first page."""
     if not cursor:
         return None
     try:
@@ -179,17 +126,13 @@ def _decode_cursor(cursor: str | None) -> tuple[datetime, uuid.UUID] | None:
 
 
 def _encode_cursor(created_at: datetime, row_id: uuid.UUID) -> str:
-    """Encode a keyset cursor. Inverse of
-    :func:`_decode_cursor`."""
+    """Pack the last row of a page; ``_decode_cursor`` reads it back."""
     payload = {
         "created_at": created_at.isoformat(),
         "id": str(row_id),
     }
     raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     return base64.urlsafe_b64encode(raw).decode("ascii")
-
-
-# --- routes ----------------------------------------------------------------
 
 
 @router.get(
@@ -210,10 +153,9 @@ def get_my_usage(
     db: Session = Depends(get_db),
 ) -> TenantUsageResponse:
     """
-    Return usage for the authenticated user's tenant over the
-    given period. The default period is "the current
-    calendar month to now" — that's what the UI's "Usage &
-    Billing" tab needs by default.
+    Return the workspace's usage and cost per event type.
+
+    Without dates, the period is the current calendar month (UTC) until now.
     """
     _, tenant = user_tenant
     if period_start is None:
@@ -227,9 +169,6 @@ def get_my_usage(
         tenant.id, since=period_start, until=period_end
     )
 
-    # The aggregate dict mixes per-(event_type, unit_type) rows
-    # with the total_cost_usd key. Pull the total out for the
-    # top-level field and keep the per-event breakdown.
     total = float(aggregate.pop("total_cost_usd", 0.0) or 0.0)
 
     return TenantUsageResponse(
@@ -244,7 +183,7 @@ def get_my_usage(
 @router.get(
     "/me/usage/summary",
     response_model=UsageSummaryResponse,
-    summary="Per-tenant flat usage summary (V4 spec shape)",
+    summary="Usage totals for the workspace",
 )
 def get_my_usage_summary(
     period_start: datetime | None = Query(default=None),
@@ -253,9 +192,9 @@ def get_my_usage_summary(
     db: Session = Depends(get_db),
 ) -> UsageSummaryResponse:
     """
-    Return the V4-spec flat summary for the authenticated
-    tenant. Each field is the sum over the period; the cost
-    is the sum of the per-event cost column.
+    Return the workspace's usage and cost as one flat set of totals.
+
+    Without dates, the period is the current calendar month (UTC) until now.
     """
     _, tenant = user_tenant
     if period_start is None:
@@ -272,33 +211,6 @@ def get_my_usage_summary(
         period={"from": period_start, "to": period_end},
         **summary,
     )
-
-
-@router.get(
-    "/me/usage/events",
-    response_model=list[UsageEventSchema],
-    summary="Raw usage events for the authenticated tenant",
-)
-def list_my_usage_events(
-    limit: int = Query(50, ge=1, le=500),
-    event_type: str | None = Query(default=None),
-    user_tenant: tuple[Any, Any] = Depends(get_current_user),
-    db: Session = Depends(get_db),
-) -> list[UsageEventSchema]:
-    """Return the tenant's raw usage events, newest first.
-
-    Useful for debugging a billing spike — the UI shows the
-    aggregate; this endpoint lets an admin drill in.
-    """
-    _, tenant = user_tenant
-    service = _build_service(db)
-    events = service.list_for_tenant(
-        tenant.id, event_type=event_type, limit=limit
-    )
-    return [_event_to_schema(e) for e in events]
-
-
-# --- /usage/events (admin / owner) -----------------------------------------
 
 
 @admin_router.get(
@@ -321,29 +233,15 @@ def list_usage_events(
         default=None,
         description="Opaque keyset cursor returned by a previous call.",
     ),
-    user_tenant: tuple[Any, Any] = Depends(get_current_user),
+    user_tenant: tuple[Any, Any] = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> UsageEventListResponse:
     """
-    Return the tenant's usage events, newest first, with
-    date filters and keyset pagination. Restricted to
-    ``owner`` and ``admin`` roles — ``member`` and
-    ``viewer`` cannot see the tenant's full cost history.
+    Return the workspace's usage events, newest first. Owners and admins only.
 
-    Pagination is keyset on ``(created_at desc, id desc)``,
-    which is the natural order the index
-    ``(tenant_id, created_at)`` already provides. The
-    cursor is an opaque base64-encoded JSON blob.
+    To get the next page, send `next_cursor` as `cursor`.
     """
-    from src.identity.domain.entities import Role
-
-    user, tenant = user_tenant
-    if not user.role.can_act_as(Role.ADMIN):
-        raise UnauthorizedException(
-            message="Listing tenant usage events requires admin or owner role.",
-            code=403,
-            data={"required_role": Role.ADMIN.value},
-        )
+    _, tenant = user_tenant
 
     service = _build_service(db)
     decoded = _decode_cursor(cursor)
@@ -357,8 +255,6 @@ def list_usage_events(
     )
     next_cursor: str | None = None
     if len(events) == limit and events:
-        # ``events`` is newest-first; the *last* row in the
-        # page is the boundary for the next page.
         last = events[-1]
         next_cursor = _encode_cursor(last.created_at, last.id)
     return UsageEventListResponse(
@@ -372,6 +268,5 @@ __all__ = [
     "router",
     "get_my_usage",
     "get_my_usage_summary",
-    "list_my_usage_events",
     "list_usage_events",
 ]

@@ -1,39 +1,15 @@
-"""
-WebSocket protocol and message envelope definitions.
+"""The messages of the chat WebSocket.
 
-The protocol is intentionally small and additive: the server
-emits a sequence of JSON envelopes, each with a ``type`` field.
-Clients should ignore unknown types so a future protocol bump
-(server gains a new event) doesn't break older clients.
+The client sends ``{"type": "message", "content": "..."}``. For each question the
+server sends, in this order:
 
-Envelope types the server emits:
+* ``message_start``: ``message_id``, the id that the answer will be stored with;
+* ``token``: ``content``, the next piece of the answer;
+* ``citation``: one source. The first one belongs to the marker [1], and so on;
+* ``message_complete``: the answer is finished.
 
-* ``message_start``  — a new assistant turn has started. Carries
-  ``message_id`` (the assistant message will be persisted with
-  this id once streaming completes).
-* ``token``          — a single token of the streamed answer.
-  ``content`` is the token string (NOT the cumulative answer).
-* ``citation``       — the assistant is grounding against a chunk
-  it actually retrieved. ``citation`` carries ``document_id``,
-  ``chunk_id``, ``document_title``, ``chunk_index``, and the
-  optional ``excerpt``. Citations are always emitted in
-  numerical order (``[1]``, ``[2]``, …) so the client can render
-  inline markers in the answer.
-* ``message_complete`` — the assistant turn has finished. The
-  client should now have everything it needs to render the
-  final answer; the server has already persisted the message.
-* ``error``          — the assistant turn failed. ``code`` is a
-  short string (e.g. ``GENERATION_FAILED``), ``message`` is
-  optional and human-readable.
-
-Envelope types the client sends:
-
-* ``message``        — a user question. ``content`` is the
-  question text. The server replies with the full sequence
-  above.
-
-This module is the single source of truth for these shapes;
-both the route layer and the test suite import from here.
+``error`` has a ``code`` and sometimes a ``message``. A client should ignore types it
+does not know, so that new ones can be added.
 """
 
 from __future__ import annotations
@@ -41,9 +17,6 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass, field
 from typing import Any, Literal
-
-# Discriminator union of all envelope types. Kept as a closed
-# set of Literal strings so static type-checkers flag typos.
 
 ServerEventType = Literal[
     "message_start",
@@ -58,8 +31,6 @@ ClientEventType = Literal["message"]
 
 @dataclass
 class ServerEnvelope:
-    """Wrapper used internally; serialise via ``.to_dict()``."""
-
     type: ServerEventType
     payload: dict[str, Any] = field(default_factory=dict)
 
@@ -75,8 +46,6 @@ def make_message_start(message_id: uuid.UUID | None = None) -> dict[str, Any]:
 
 
 def make_token(content: str) -> dict[str, Any]:
-    # A single token. Clients append to the current assistant
-    # message; they do not treat this as a complete message.
     return ServerEnvelope(
         type="token",
         payload={"content": content},
@@ -121,14 +90,12 @@ def make_error(code: str, message: str | None = None) -> dict[str, Any]:
     return ServerEnvelope(type="error", payload=payload).to_dict()
 
 
-def parse_client_message(raw: dict[str, Any]) -> tuple[ClientEventType, dict[str, Any]]:
-    """
-    Validate and unpack a client envelope.
+# Also the composer's maxLength in the web app.
+MAX_QUESTION_CHARS = 8_000
 
-    Returns ``(type, payload)``. Raises ``ValueError`` on any
-    shape mismatch so the WebSocket route can close the
-    connection with a clean ``4003`` code instead of crashing.
-    """
+
+def parse_client_message(raw: dict[str, Any]) -> tuple[ClientEventType, dict[str, Any]]:
+    """Return ``(type, payload)``. Raises ``ValueError`` if the message is not valid."""
     if not isinstance(raw, dict):
         raise ValueError("client message must be a JSON object")
     t = raw.get("type")
@@ -137,6 +104,8 @@ def parse_client_message(raw: dict[str, Any]) -> tuple[ClientEventType, dict[str
     content = raw.get("content")
     if not isinstance(content, str) or not content.strip():
         raise ValueError("'content' must be a non-empty string")
+    if len(content) > MAX_QUESTION_CHARS:
+        raise ValueError(f"'content' must be at most {MAX_QUESTION_CHARS} characters")
     return "message", {"content": content}
 
 

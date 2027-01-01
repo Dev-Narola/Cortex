@@ -1,176 +1,97 @@
-"""
-Chunking strategies for the ingestion pipeline.
-"""
+"""Splits a document into chunks along its headings and lines."""
+
 import re
-from abc import ABC, abstractmethod
-from typing import List
+from dataclasses import dataclass
+from functools import lru_cache
 
 import tiktoken
-from pydantic import BaseModel
 
 
-class ChunkingConfig(BaseModel):
-    strategy: str = "fixed_size"
+@dataclass(frozen=True)
+class ChunkingConfig:
+    """Sizes in tokens. ``overlap`` repeats the end of a full chunk in the next
+    one, so a passage cut in two is still found whole."""
+
     chunk_size: int = 1000
     overlap: int = 150
 
 
-class ChunkingStrategy(ABC):
-    """Abstract interface for all chunking strategies."""
-    
-    def __init__(self):
-        self.encoder = tiktoken.get_encoding("cl100k_base")
-        
-    def count_tokens(self, text: str) -> int:
-        return len(self.encoder.encode(text, disallowed_special=()))
-
-    @abstractmethod
-    def chunk(self, text: str, config: ChunkingConfig, initial_metadata: dict) -> List[dict]:
-        """
-        Produce chunks from text.
-        
-        Returns a list of dicts:
-        [
-            {
-                "content": str,
-                "token_count": int,
-                "metadata": dict
-            }
-        ]
-        """
-        pass
+@lru_cache(maxsize=1)
+def _encoder() -> tiktoken.Encoding:
+    return tiktoken.get_encoding("cl100k_base")
 
 
-class FixedSizeChunker(ChunkingStrategy):
-    """
-    Chunks text strictly by token size with a fixed overlap.
-    """
-    def chunk(self, text: str, config: ChunkingConfig, initial_metadata: dict) -> List[dict]:
-        tokens = self.encoder.encode(text, disallowed_special=())
-        
-        chunks = []
-        start = 0
-        while start < len(tokens):
-            end = start + config.chunk_size
-            chunk_tokens = tokens[start:end]
-            chunk_text = self.encoder.decode(chunk_tokens)
-            
-            chunks.append({
-                "content": chunk_text,
-                "token_count": len(chunk_tokens),
-                "metadata": initial_metadata.copy()
-            })
-            
-            if end >= len(tokens):
-                break
-                
-            start += config.chunk_size - config.overlap
-            
-        return chunks
+def _tokens(text: str) -> list[int]:
+    return _encoder().encode(text, disallowed_special=())
 
 
-class SentenceChunker(ChunkingStrategy):
-    """
-    Chunks text by sentences, accumulating them until the chunk_size is reached.
-    """
-    def chunk(self, text: str, config: ChunkingConfig, initial_metadata: dict) -> List[dict]:
-        sentences = re.split(r'(?<=[.!?])\s+', text)
-        
-        chunks = []
-        current_chunk_text = ""
-        current_token_count = 0
-        
-        for sentence in sentences:
-            if not sentence.strip():
-                continue
-                
-            sentence_tokens = self.count_tokens(sentence)
-            
-            if current_token_count + sentence_tokens > config.chunk_size and current_chunk_text:
-                chunks.append({
-                    "content": current_chunk_text.strip(),
-                    "token_count": current_token_count,
-                    "metadata": initial_metadata.copy()
-                })
-                current_chunk_text = sentence + " "
-                current_token_count = sentence_tokens
-            else:
-                current_chunk_text += sentence + " "
-                current_token_count += sentence_tokens
-                
-        if current_chunk_text.strip():
-            chunks.append({
-                "content": current_chunk_text.strip(),
-                "token_count": self.count_tokens(current_chunk_text.strip()),
-                "metadata": initial_metadata.copy()
-            })
-            
-        return chunks
+def _split_line(line: str, config: ChunkingConfig) -> list[str]:
+    """Cut a line that alone is larger than a chunk (transcripts, minified text)."""
+    # In pieces: the tokenizer needs quadratic time for a long run without spaces.
+    tokens = [t for i in range(0, len(line), 2000) for t in _tokens(line[i : i + 2000])]
+    if len(tokens) < config.chunk_size:
+        return [line]
+    size = config.chunk_size - 1  # room for the line break
+    step = size - config.overlap
+    return [
+        _encoder().decode(tokens[start : start + size], errors="ignore")
+        for start in range(0, max(1, len(tokens) - config.overlap), step)
+    ]
 
 
-class StructureAwareChunker(ChunkingStrategy):
-    """
-    Chunks Markdown/structured text, tracking the heading path.
-    """
-    def chunk(self, text: str, config: ChunkingConfig, initial_metadata: dict) -> List[dict]:
-        lines = text.split('\n')
-        
-        chunks = []
-        current_heading_path = []
-        current_chunk_text = ""
-        current_token_count = 0
-        
-        for line in lines:
-            header_match = re.match(r'^(#+)\s+(.*)', line)
-            if header_match:
-                level = len(header_match.group(1))
-                heading = header_match.group(2).strip()
-                
-                if current_chunk_text.strip():
-                    metadata = initial_metadata.copy()
-                    if current_heading_path:
-                        metadata["heading_path"] = list(current_heading_path)
-                    chunks.append({
-                        "content": current_chunk_text.strip(),
-                        "token_count": current_token_count,
-                        "metadata": metadata
-                    })
-                    current_chunk_text = ""
-                    current_token_count = 0
-                    
-                current_heading_path = current_heading_path[:level]
-                if len(current_heading_path) < level:
-                    # Pad missing levels if markdown jumps from H1 to H3
-                    current_heading_path.extend([""] * (level - len(current_heading_path) - 1))
-                    current_heading_path.append(heading)
-                else:
-                    current_heading_path[level-1] = heading
-                
-            line_tokens = self.count_tokens(line + "\n")
-            
-            if current_token_count + line_tokens > config.chunk_size and current_chunk_text.strip():
-                metadata = initial_metadata.copy()
-                if current_heading_path:
-                    metadata["heading_path"] = list(current_heading_path)
-                chunks.append({
-                    "content": current_chunk_text.strip(),
-                    "token_count": current_token_count,
-                    "metadata": metadata
-                })
-                current_chunk_text = line + "\n"
-                current_token_count = line_tokens
-            else:
-                current_chunk_text += line + "\n"
-                current_token_count += line_tokens
-                
-        if current_chunk_text.strip():
-            metadata = initial_metadata.copy()
-            if current_heading_path:
-                metadata["heading_path"] = list(current_heading_path)
-            chunks.append({
-                "content": current_chunk_text.strip(),
-                "token_count": self.count_tokens(current_chunk_text.strip()),
-                "metadata": metadata
-            })
-            
-        return chunks
+def _tail(lines: list[tuple[str, int]], overlap: int) -> list[tuple[str, int]]:
+    """The last whole lines that fit in ``overlap`` tokens."""
+    kept: list[tuple[str, int]] = []
+    for line, tokens in reversed(lines):
+        overlap -= tokens
+        if overlap < 0:
+            break
+        kept.insert(0, (line, tokens))
+    return kept
+
+
+def chunk_text(text: str, config: ChunkingConfig, metadata: dict) -> list[dict]:
+    """``[{"content", "token_count", "metadata"}]``; ``metadata`` is copied into
+    each chunk, plus its ``heading_path``."""
+    chunks: list[dict] = []
+    path: list[str] = []
+    lines: list[tuple[str, int]] = []
+    total = 0
+    in_code = False
+
+    def flush() -> None:
+        content = "\n".join(line for line, _ in lines).strip()
+        if content:
+            chunks.append(
+                {
+                    "content": content,
+                    "token_count": len(_tokens(content)),
+                    "metadata": {**metadata, **({"heading_path": list(path)} if path else {})},
+                }
+            )
+
+    for raw_line in text.split("\n"):
+        if raw_line.lstrip().startswith("```"):
+            in_code = not in_code
+        heading = None if in_code else re.match(r"(#{1,6})\s+(.*)", raw_line)
+        if heading:
+            # A title directly above another heading joins the section below it:
+            # on its own it would be a chunk that answers nothing.
+            if any(line.strip() and not line.startswith("#") for line, _ in lines):
+                flush()
+                lines, total = [], 0
+            level = len(heading.group(1))
+            path = (path + [""] * level)[: level - 1] + [heading.group(2).strip()]
+        for line in _split_line(raw_line, config):
+            tokens = len(_tokens(line + "\n"))
+            if lines and total + tokens > config.chunk_size:
+                flush()
+                lines = _tail(lines, min(config.overlap, config.chunk_size - tokens))
+                total = sum(n for _, n in lines)
+            lines.append((line, tokens))
+            total += tokens
+    flush()
+    return chunks
+
+
+__all__ = ["ChunkingConfig", "chunk_text"]

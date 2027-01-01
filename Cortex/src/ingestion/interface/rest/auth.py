@@ -1,32 +1,4 @@
-"""
-Authentication dependencies for the ingestion REST
-routes.
-
-The ingestion routes need to know two things from
-the caller:
-
-* **which tenant** the request is acting on
-  (``tenant_id``, used for tenant-scoped DB queries)
-* **who** the caller is (a real ``user_id``, used
-  for the ``documents.created_by`` foreign key +
-  the audit log)
-
-The ingestion auth helpers return a
-:class:`DocumentWriteAuth` that carries both so
-the route handler can read the right field for the
-right purpose. The previous version of this module
-returned only the tenant id, which made the upload
-route misattribute ``created_by = tenant_id`` and
-blow up on the foreign key to ``users.id`` (the
-V11 hot-fix).
-
-The V11 redesign keeps the read path returning
-``uuid.UUID`` (tenant id only — reads don't need
-``created_by``) and the write path returning the
-full :class:`DocumentWriteAuth` so the route
-handler can use the right field for the right
-purpose.
-"""
+"""Who may use the document routes: a JWT with a role or an API key with a scope."""
 
 from __future__ import annotations
 
@@ -36,7 +8,6 @@ from dataclasses import dataclass
 from fastapi import Depends, Header, HTTPException, status
 from sqlalchemy.orm import Session
 
-from src.identity.domain.entities import Role
 from src.core.database import get_db
 from src.core.dependencies import (
     _role_check,
@@ -44,16 +15,15 @@ from src.core.dependencies import (
     get_current_user,
     require_api_key,
 )
+from src.identity.domain.entities import Role
 
 
 @dataclass(frozen=True, slots=True)
 class DocumentWriteAuth:
-    """The authenticated caller of a document route (read or write).
+    """The caller of a document route, for reading as well as writing.
 
-    * ``tenant_id``  - scope for every query.
-    * ``created_by`` - the user recorded in ``documents.created_by``
-      (the JWT user, or the API key issuer / tenant owner).
-    * ``api_key_id`` - set for API-key callers (audit actor).
+    ``created_by`` is the signed-in user or, for an API key, its issuer or the tenant
+    owner. ``api_key_id`` is set only for an API key.
     """
 
     tenant_id: uuid.UUID
@@ -62,11 +32,8 @@ class DocumentWriteAuth:
 
     @property
     def actor_user_id(self) -> uuid.UUID | None:
-        """Audit actor when a human (JWT) made the call."""
+        """The user to name in the audit log. For an API key, the key is named."""
         return None if self.api_key_id else self.created_by
-
-
-DocumentAuth = DocumentWriteAuth
 
 
 def require_document_read(
@@ -74,7 +41,7 @@ def require_document_read(
     x_api_key: str | None = Header(default=None, alias="X-API-Key"),
     db: Session = Depends(get_db),
 ) -> DocumentWriteAuth:
-    """``documents:read`` scope, or any tenant role (viewers may read, US-1)."""
+    """Needs the ``documents:read`` scope, or any role."""
     return _verify_ingestion_auth(
         required_scope="documents:read",
         min_role=Role.VIEWER,
@@ -89,7 +56,7 @@ def require_document_write(
     x_api_key: str | None = Header(default=None, alias="X-API-Key"),
     db: Session = Depends(get_db),
 ) -> DocumentWriteAuth:
-    """``documents:write`` scope, or MEMBER+ (viewers cannot upload/delete, US-1)."""
+    """Needs the ``documents:write`` scope, or at least the MEMBER role."""
     return _verify_ingestion_auth(
         required_scope="documents:write",
         min_role=Role.MEMBER,
@@ -123,7 +90,7 @@ def _verify_ingestion_auth(
     x_api_key: str | None,
     db: Session,
 ) -> DocumentWriteAuth:
-    """JWT (role-checked) or API key (scope-checked) -> :class:`DocumentWriteAuth`."""
+    """Check the role of a JWT or the scope of an API key, and return the caller."""
     if x_api_key:
         ctx = require_api_key(x_api_key=x_api_key, authorization=None, db=db)
         return _api_key_auth(ctx, required_scope, db)

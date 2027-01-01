@@ -5,19 +5,17 @@ Unit tests for Entity and Relationship extraction services and pipeline.
 from __future__ import annotations
 
 import uuid
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
 
 import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 
 from src.core.database import Base
 from src.knowledge_graph.application.extraction import (
     EntityExtractionService,
-    GraphExtractionPipeline,
     RelationshipExtractionService,
-    RuleBasedExtractionProvider,
 )
-from src.knowledge_graph.domain.value_objects import EntityType, RelationshipType
+from tests.helpers_graph import RuleBasedExtractionProvider
 
 
 @pytest.fixture

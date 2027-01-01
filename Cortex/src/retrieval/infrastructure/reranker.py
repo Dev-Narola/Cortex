@@ -1,14 +1,5 @@
-"""
-Reranker concrete implementations.
-
-V3 ships an ``IdentityReranker`` that preserves the fused order.
-That's not a "real" reranker — it's the *fallback*. The real
-cross-encoder / Cohere Rerank integration lands in V4 once a
-concrete hosted provider is in scope (see ADR-0018).
-
-The infrastructure layer holds the actual implementation; the
-application layer depends only on the ``RerankerPort`` protocol
-defined in ``src.retrieval.domain.ports``.
+"""Rerankers: ``LLMReranker`` scores passages with the chat model (ADR-0032),
+``IdentityReranker`` keeps the order.
 """
 
 from __future__ import annotations
@@ -25,15 +16,7 @@ logger = logging.getLogger(__name__)
 
 
 class IdentityReranker(RerankerPort):
-    """
-    No-op reranker that preserves the fused order.
-
-    Useful as the default when ``RERANKER_PROVIDER`` is unset, and
-    as a documented fallback when a real reranker is unavailable.
-    Sets ``rerank_score`` to the existing ``fusion_score`` so the
-    field is always populated, even when no real cross-encoder
-    was involved.
-    """
+    """Keeps the fused order and copies its score to ``rerank_score``."""
 
     async def rerank(
         self,
@@ -47,21 +30,18 @@ class IdentityReranker(RerankerPort):
 
 class LLMReranker(RerankerPort):
     """
-    Second-pass relevance scoring with the configured chat LLM.
+    Asks the chat model to score every passage from 0 to 10, in one call.
 
-    One call per search: the model scores every candidate 0–10 against
-    the query and returns JSON. Hosted cross-encoders on our provider
-    were retired (see ADR-0032), so this is the reranker that is
-    actually reachable. Any parse/provider failure raises, and
-    ``RerankerService`` falls back to the fused order and flags it.
+    Raises when the call fails or a passage has no score; ``RerankerService``
+    then keeps the fused order.
     """
 
     provider = "llm"
 
-    def __init__(self, llm, *, model: str | None = None, max_chars: int = 700) -> None:
+    def __init__(self, llm, *, model: str | None = None, max_chars: int = 2_000) -> None:
         self._llm = llm
         self.model = model or getattr(llm, "model", "unknown")
-        # Usage is billed to the provider that actually served the call.
+        # Usage counts for the provider that served the call.
         self.provider = getattr(llm, "provider", "llm")
         self._max_chars = max_chars
         self.last_usage = None
@@ -72,8 +52,8 @@ class LLMReranker(RerankerPort):
         passages = "\n\n".join(
             f"[{i}] {d.content[: self._max_chars]}" for i, d in enumerate(documents)
         )
-        # Duck-typed messages (role/content) keep retrieval free of the
-        # conversation context's entities.
+        # Plain objects with a role and content, so retrieval does not import the
+        # conversation module.
         messages = [
             SimpleNamespace(
                 role="system",
@@ -91,12 +71,12 @@ class LLMReranker(RerankerPort):
         scores = _parse_scores(raw, len(documents))
         for i, d in enumerate(documents):
             d.rerank_score = scores[i] / 10.0
-        # Stable sort: ties keep the fused order.
+        # The sort is stable: equal scores keep the fused order.
         return sorted(documents, key=lambda d: d.rerank_score, reverse=True)
 
 
 def _parse_scores(raw: str, count: int) -> dict[int, float]:
-    """Extract ``{id: score}`` from the model reply; raise if any id is missing."""
+    """Read ``{passage: score}`` from the reply; raise when a passage is missing."""
     match = re.search(r"\{.*\}", raw or "", re.DOTALL)
     if not match:
         raise ValueError("reranker reply contained no JSON object")

@@ -1,40 +1,22 @@
-"""
-Observability domain ports.
+"""What the audit log needs from storage.
 
-V4 Phase 15 — the audit repository intentionally exposes
-*only* :meth:`append` and the read methods an owner /
-admin needs. There is no ``update()`` or ``delete()`` —
-the audit table is append-only by application contract,
-and the absence of those methods is what makes the
-contract enforceable. A future developer who wants to
-``UPDATE`` an audit row has to add the method to the
-port, the repository, the model, and the route — four
-deliberate changes that any reviewer will spot.
+There is no update or delete on purpose: the audit log is append-only.
 """
 
 from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any, Protocol
+from typing import Protocol
 
 from src.observability.domain.entities import AuditEvent
 
 
 class AuditRepository(Protocol):
-    """
-    Persistence boundary for :class:`AuditEvent`.
-
-    All read methods take ``tenant_id`` as a required
-    keyword argument. Cross-tenant audit queries are
-    intentionally not supported: the operator's
-    investigation is scoped to their own tenant.
-    """
+    """Stores audit events. Every read is for one tenant."""
 
     def append(self, event: AuditEvent) -> AuditEvent:
-        """Persist a single audit event. Returns the
-        event with ``created_at`` populated if it wasn't
-        set by the caller."""
+        """Store one event."""
         ...
 
     def list_for_tenant(
@@ -49,14 +31,8 @@ class AuditRepository(Protocol):
         limit: int = 200,
         cursor: tuple[datetime, uuid.UUID] | None = None,
     ) -> list[AuditEvent]:
-        """Read tenant audit events, newest first.
-
-        Filters are all optional; passing none returns
-        every event for the tenant up to ``limit``.
-        Keyset-paginated by ``(created_at desc, id desc)``
-        so the route can do admin-style scrolling without
-        OFFSET performance penalties.
-        """
+        """Return a page of events, newest first, that are older than ``cursor``
+        (``(created_at, id)``)."""
 
 
 __all__ = ["AuditRepository"]

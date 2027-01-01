@@ -10,7 +10,7 @@ import pytest
 
 from src.retrieval.application.query.rerank_service import RerankerService
 from src.retrieval.domain.entities import SearchResult
-from src.retrieval.infrastructure.reranker import LLMReranker, _parse_scores
+from src.retrieval.infrastructure.reranker import IdentityReranker, LLMReranker, _parse_scores
 
 
 def _r(content: str) -> SearchResult:
@@ -64,4 +64,10 @@ def test_rerank_usage_is_billed_as_completion_with_real_tokens():
     kwargs = billable.record_completion.call_args.kwargs
     assert (kwargs["input_tokens"], kwargs["output_tokens"]) == (900, 40)
     assert kwargs["operation"] == "rerank" and kwargs["tenant_id"] == tenant
-    billable.record_rerank.assert_not_called()
+
+
+def test_keeping_the_order_is_not_counted_as_a_model_call():
+    billable = MagicMock()
+    service = RerankerService(IdentityReranker(), billable)
+    asyncio.run(service.rerank("q", [_r("a")], tenant_id=uuid.uuid4()))
+    assert billable.mock_calls == []

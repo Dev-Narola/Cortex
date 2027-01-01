@@ -1,5 +1,7 @@
 import pytest
+
 from src.embedding.domain.ports import EmbeddingProvider
+
 
 class DummyProvider(EmbeddingProvider):
     async def embed_text(self, text: str) -> list[float]:

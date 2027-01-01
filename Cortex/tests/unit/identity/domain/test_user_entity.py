@@ -9,19 +9,12 @@ from datetime import UTC, datetime
 
 import pytest
 
-from src.identity.domain.entities import Role, Tenant, User
+from src.identity.domain.entities import Role, User
 from src.identity.infrastructure.security import hash_password
 from src.shared.exceptions import UnauthorizedException, ValidationException
 
 # A bcrypt hash is required for any User — use this for tests.
 SAMPLE_HASH = hash_password("CorrectHorseBatteryStaple!")
-
-
-@pytest.fixture(autouse=True)
-def _reset_slug_registry():
-    Tenant.reset_slug_registry()
-    yield
-    Tenant.reset_slug_registry()
 
 
 def _tenant_id() -> uuid.UUID:
@@ -155,7 +148,6 @@ def test_inactive_user_cannot_login():
         role=Role.MEMBER,
         is_active=False,
     )
-    assert user.can_login() is False
     with pytest.raises(UnauthorizedException) as exc_info:
         user.assert_can_login()
     assert "inactive" in exc_info.value.message
@@ -168,7 +160,6 @@ def test_active_user_can_login():
         hashed_password=SAMPLE_HASH,
         role=Role.MEMBER,
     )
-    assert user.can_login() is True
     user.assert_can_login()  # does not raise
 
 

@@ -31,12 +31,10 @@ import pytest
 
 from src.conversation.domain.entities import (
     Message,
-    MessageRole,
 )
 from src.conversation.infrastructure.llm.nvidia import (
     NVIDIAProvider,
 )
-
 
 # ---------------------------------------------------------------------------
 # Helpers

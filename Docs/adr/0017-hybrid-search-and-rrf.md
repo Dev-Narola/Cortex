@@ -1,68 +1,41 @@
-# ADR-0017: Hybrid search with Reciprocal Rank Fusion
+# ADR 0017: Two searches, merged by rank
 
-**Status:** Accepted (V3)
-**Date:** 2026-07-24
+- Status: accepted
+- Date: 2026-07-24, corrected 2026-12-30
 
 ## Context
 
-Pure-vector search misses things that don't share semantic
-embedding with the query. Pure-keyword search misses things
-the user paraphrased. The V3 architecture therefore specifies
-*hybrid* retrieval: vector + keyword, fused with RRF, then
-reranked.
+Search by meaning finds "holiday rules" when the question says "days off". But it is weak with exact things: an error code, a product number, a rare name. Search by word is the opposite. Users ask both kinds of questions.
+
+Running both gives two lists. How do we make one?
 
 ## Decision
 
-Cortex's hybrid search runs two retrievers in parallel and
-fuses their results with **Reciprocal Rank Fusion** (RRF).
-
-### RRF formula
+`HybridSearchService` runs both searches, takes the best 50 of each, and merges them with **Reciprocal Rank Fusion** (RRF). Only the **place** in each list counts:
 
 ```
-RRF(d) = 1 / (k + rank_vector(d))  +  1 / (k + rank_keyword(d))
+score = 1 / (60 + place in vector list) + 1 / (60 + place in keyword list)
 ```
 
-with ``k = 60`` (the canonical default; configurable in
-``src/core/config.py``).
+A chunk that is only in one list gets one part. The best 30 go on; the first 10 of them are read by the reranker ([ADR 0032](0032-provider-recovery-halfvec-llm-reranker.md)).
 
-### Why not raw score addition
+Example: a chunk at places 3 and 5 gets 1/63 + 1/65 = 0.0313. A chunk at place 1 in only one list gets 1/61 = 0.0164. Being in both lists wins.
 
-Vector cosine similarity lives in ``[0, 1]``. Postgres
-``ts_rank`` returns arbitrary positive numbers, often
-single-digit. Adding them is meaningless:
+## Why not add the scores
 
-```
-vector score = 0.83
-keyword score = 17.4
-0.83 + 17.4 = 18.23  ← uninterpretable
-```
+A cosine similarity is at most 1. PostgreSQL's `ts_rank` is a different number with a different range, and it changes with the words in the question. The sum would mean nothing. Places can always be compared.
 
-Normalising the keyword score into ``[0, 1]`` works, but the
-*scale* is fundamentally different (cosine is geometric
-similarity, ts_rank is term-frequency in the matched docs).
-RRF sidesteps this by working on **ranks**, not scores — a
-chunk that ranks 1st in vector and 3rd in keyword still beats
-a chunk that ranks 2nd and 2nd, because position matters
-more than absolute score.
+The number 60 comes from the original paper on RRF. It makes the difference between places 1 and 2 small, so one search alone cannot decide everything.
 
-### Why not CombMNZ or Borda
+## Details of the keyword search
 
-Both are valid alternatives. RRF is the simplest and the
-empirically best-performing across the RRF paper's benchmarks.
-Cortex doesn't have a benchmarking team to validate a more
-exotic fusion function, so we pick the boring, well-tested one.
+- PostgreSQL full-text search with English word forms: "running" finds "run".
+- The words of a question are connected with **OR**. With AND, a full question such as "how long is a refresh token valid" finds nothing, because no chunk has all the words.
+- The order comes from `ts_rank`. It does not know that a rare word is worth more than a common one, as the BM25 method does. PostgreSQL has no BM25 built in.
 
 ## Consequences
 
-- The fusion function is order-aware but score-agnostic; the
-  per-stage scores (``vector_score``, ``keyword_score``,
-  ``fusion_score``) are still recorded on every
-  ``SearchResult`` for debugging and for the ``/search/debug``
-  endpoint.
-- A chunk retrieved by *only* one retriever still gets a
-  fusion score (``1 / (k + rank)`` for the single retriever
-  that found it). It is never silently dropped.
-- The two retrievers can run independently — the V3
-  ``HybridSearchService`` calls them sequentially today, but
-  the structure is ready for ``asyncio.gather`` once we have
-  real concurrency targets.
+- When the model that makes vectors is down, search continues with words only.
+- The two searches run one after the other, because they share one database session. The calls to the model are the slow part of a search, so running both at once would save little.
+- Every result keeps all its scores. An admin can see them with `POST /api/v1/search/debug`.
+- Whether merging is really better than one search alone is a question for [evaluation.md](../evaluation.md).

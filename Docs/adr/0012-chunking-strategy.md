@@ -1,68 +1,37 @@
-# 12. Chunking Strategy
+# ADR 0012: One way to cut documents
 
-Date: 2026-07-22
-
-## Status
-
-Accepted
+- Status: accepted. Replaces the first version, which had three ways
+- Date: 2026-07-22, changed 2026-12-30
 
 ## Context
 
-Search and retrieval quality is directly tied to how documents are split into chunks before indexing. A chunk that is too large reduces precision — the retrieved passage contains too much irrelevant content. A chunk that is too small loses context — the retrieved passage makes no sense in isolation.
+Search returns passages, not whole documents. So each document is cut into chunks. The size is a compromise:
 
-Three different document structures require different splitting approaches:
+- **Too large**: one vector must describe many subjects and describes none of them well. The model also gets a lot of text that does not matter.
+- **Too small**: "It rose by 12 %" is useless without the sentence before it.
 
-- **Prose documents** (reports, articles, emails): natural paragraph and sentence boundaries matter. Splitting in the middle of a sentence degrades embedding quality.
-- **Long unstructured text** (logs, raw dumps): no clear semantic boundaries; fixed-size windows with overlap are sufficient and predictable.
-- **Structured documents** (Markdown, technical documentation): headings define semantic sections. Splitting at heading boundaries preserves the document's inherent information hierarchy.
-
-A single chunking strategy cannot serve all three cases optimally.
+The first version had three cutters, for sentences, for headings and for fixed sizes. That was three sets of rules to test and to explain, for one job.
 
 ## Decision
 
-We implement three chunking strategies and select between them at ingestion time.
+One function, `chunk_text` in `Cortex/src/ingestion/application/chunking.py`, for every file type:
 
-### 1. `FixedSizeChunker`
+1. **Cut at headings first.** A heading is where the author changed the subject. A `#` inside a code block is not a heading. A title with nothing between it and the next heading joins the section below.
+2. A section longer than **1,000 tokens** is cut into several chunks at line ends. A single line that is too long is cut inside.
+3. Neighbours in a long section share up to **150 tokens**, taken as whole lines.
+4. Each chunk stores its headings (`heading_path`) and the document version.
 
-Splits text into windows of exactly `chunk_size` tokens (default: 1000) with an `overlap` of tokens carried over from the previous chunk (default: 150).
+So that rule 1 works for all files, headings in a DOCX become Markdown headings, and tables become lines like `name | price`.
 
-```
-[0 ─────────── 1000]
-         [850 ─────────── 1850]
-                   [1700 ─────────── 2700]
-```
+Tokens are counted with `tiktoken` (`cl100k_base`). The embedding model counts a little differently, which does not matter at this size.
 
-**When to use:** Long unstructured text, binary-converted content, or documents where sentence boundaries cannot be reliably detected.
+## Why these numbers
 
-### 2. `SentenceChunker`
-
-Groups complete sentences into chunks that stay within a `max_chunk_size` token budget. Sentences are never split mid-sentence. An optional `overlap_sentences` parameter repeats the last N sentences of the previous chunk at the start of the next.
-
-**When to use:** Prose documents (articles, reports, emails) where sentence integrity is important for embedding quality.
-
-### 3. `MarkdownChunker`
-
-Splits on Markdown heading boundaries (`#`, `##`, `###`, etc.). Each section becomes one chunk. Sections that exceed `max_chunk_size` are further subdivided using `SentenceChunker`.
-
-**When to use:** Markdown documents, technical documentation, README files, and any structured text where headings define logical sections.
-
-### Strategy selection
-
-The strategy is chosen in `ingest_document_task` based on the document's `mime_type`:
-
-| MIME type | Strategy |
-|---|---|
-| `text/markdown` | `MarkdownChunker` |
-| `text/plain` | `SentenceChunker` |
-| `application/pdf` | `SentenceChunker` (post-parse) |
-| `application/vnd.openxmlformats-officedocument.wordprocessingml.document` | `SentenceChunker` (post-parse) |
-| _fallback_ | `FixedSizeChunker` |
-
-Strategy parameters are configurable via application settings and do not require code changes to tune.
+1,000 and 150 are common values, and they are a guess for our documents. Nobody has compared them with others yet. `run_evals.py` can do that; see [evaluation.md](../evaluation.md).
 
 ## Consequences
 
-- All three strategies must implement the `ChunkingStrategy` abstract base class defined in `src/ingestion/application/chunking.py`. Adding a new strategy requires implementing the interface, registering it in the selection logic, and adding unit tests.
-- Chunk size defaults (1000 tokens, 150 overlap) are V2 heuristics. They should be revisited once retrieval quality metrics are available.
-- The `chunk_index` field on each chunk is the zero-based position within the document. It must be unique per document and must preserve document order. Tests enforce both invariants.
-- Changing chunk parameters for an existing document requires a reprocess operation (see ADR-0010), which replaces all chunks.
+- A PDF has no real headings, only large letters. So PDF files are cut by size.
+- Chunks do not store the page number of a PDF. A citation shows the passage, not a page.
+- The overlap stores some text twice.
+- New values change only new documents. Old ones must be processed again.

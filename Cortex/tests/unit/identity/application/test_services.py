@@ -11,7 +11,6 @@ import pytest
 from src.identity.application.services import (
     AuthenticateUserService,
     CreateApiKeyService,
-    GetCurrentUserService,
     RegisterTenantService,
     RevokeApiKeyService,
     UpdateProfileService,
@@ -23,7 +22,9 @@ from src.identity.infrastructure.repositories import (
     UserRepository,
 )
 from src.identity.infrastructure.security import (
+    api_key_lookup,
     decode_access_token,
+    hash_password,
     verify_password,
 )
 from src.shared.exceptions import (
@@ -58,6 +59,17 @@ def test_register_tenant_creates_tenant_and_owner_user(db_session):
     # Password is stored as a hash, not in the clear.
     assert result.owner.hashed_password != "SuperSecret123!"
     assert verify_password("SuperSecret123!", result.owner.hashed_password)
+
+
+def test_register_tenant_keeps_a_name_given_without_a_slug(db_session):
+    result = RegisterTenantService(db_session).execute(
+        tenant_name="Acme",
+        tenant_slug=None,
+        owner_email="alice@example.com",
+        owner_password="SuperSecret123!",
+    )
+    assert result.tenant.name == "Acme"
+    assert result.tenant.slug.startswith("personal-")
 
 
 def test_register_tenant_rejects_short_password(db_session):
@@ -195,29 +207,17 @@ def test_authenticate_refresh_rejects_access_token(db_session):
         AuthenticateUserService(db_session).refresh(refresh_token=issued.access_token)
 
 
-# ---------------------------------------------------------------------------
-# GetCurrentUserService
-# ---------------------------------------------------------------------------
+def test_password_change_ends_existing_sessions(db_session):
+    result = _register(db_session, slug="pwc", email="u@x.com", password="ValidPassword123!")
+    auth = AuthenticateUserService(db_session)
+    issued = auth.execute(tenant_slug="pwc", email="u@x.com", password="ValidPassword123!")
+    assert auth.refresh(refresh_token=issued.refresh_token).user.id == result.owner.id
 
-
-def test_get_current_user_resolves(db_session):
-    result = _register(db_session, slug="me", email="u@x.com", password="ValidPassword123!")
-    service = GetCurrentUserService(db_session)
-    user, tenant = service.execute(user_id=result.owner.id, tenant_id=result.tenant.id)
-    assert user.id == result.owner.id
-    assert tenant.id == result.tenant.id
-
-
-def test_get_current_user_rejects_inactive_user(db_session):
-    result = _register(db_session, slug="inactive2", email="u@x.com", password="ValidPassword123!")
-    result.owner.deactivate()
+    result.owner.set_password(hash_password("AnotherPassword123!"))
     UserRepository(db_session).update(result.owner)
     db_session.commit()
-
     with pytest.raises(UnauthorizedException):
-        GetCurrentUserService(db_session).execute(
-            user_id=result.owner.id, tenant_id=result.tenant.id
-        )
+        auth.refresh(refresh_token=issued.refresh_token)
 
 
 # ---------------------------------------------------------------------------
@@ -257,10 +257,7 @@ def test_create_api_key_returns_raw_key_once(db_session):
     assert issued.raw_key.startswith("ctx_")
     # The stored hash is not the raw key.
     assert issued.api_key.key_hash != issued.raw_key
-    # The raw key, when hashed, should match the stored hash.
-    from src.identity.infrastructure.security import verify_api_key
-
-    assert verify_api_key(issued.raw_key, issued.api_key.key_hash)
+    assert issued.api_key.key_lookup == api_key_lookup(issued.raw_key)
     # The persisted entity has the scopes.
     assert issued.api_key.scopes == ["documents:read", "search:read"]
 

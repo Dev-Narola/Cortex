@@ -1,16 +1,12 @@
-"""
-Worker error categories.
+"""Errors of the ingestion worker.
 
-Every exception the worker can raise is classified as either
-transient (worth retrying) or permanent (fail immediately).
-
-The task catches these and uses them to decide whether to re-raise
-(letting Arq retry the job) or return a failed result directly.
+``tasks._fail_or_retry`` fails the document at once on a ``PermanentWorkerError``.
+Every other error is retried until the tries run out.
 """
 
 
 class WorkerError(Exception):
-    """Base class for all ingestion worker errors."""
+    """``error_code`` is stored with the failed attempt."""
 
     error_code: str = "WORKER_ERROR"
 
@@ -21,45 +17,28 @@ class WorkerError(Exception):
 
 
 class TransientWorkerError(WorkerError):
-    """
-    Temporary failure — safe to retry.
-
-    Examples:
-      - S3 connection timeout
-      - Database connection lost
-      - Redis unavailable
-      - Parser dependency temporarily unreachable
-    """
+    """A retry may help: a lost connection or a timeout."""
 
     error_code: str = "TRANSIENT_ERROR"
 
 
 class PermanentWorkerError(WorkerError):
-    """
-    Unrecoverable failure — do not retry.
-
-    Examples:
-      - Unsupported MIME type
-      - Corrupt PDF
-      - No storage_uri on the document
-    """
+    """A retry cannot help: a corrupt file or an unsupported type."""
 
     error_code: str = "PERMANENT_ERROR"
 
 
 class StorageError(TransientWorkerError):
-    """S3 download or upload failure."""
+    """The file could not be downloaded."""
 
     error_code: str = "STORAGE_ERROR"
 
 
 class ParserError(PermanentWorkerError):
-    """File could not be parsed (bad format, corrupt bytes, unsupported type)."""
+    """The file could not be read, or it has no text."""
 
     error_code: str = "PARSER_ERROR"
 
 
 class ChunkingError(PermanentWorkerError):
-    """Chunking failed (unexpected document structure)."""
-
     error_code: str = "CHUNKING_ERROR"
