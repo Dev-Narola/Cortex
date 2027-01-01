@@ -31,8 +31,8 @@ import { toFrontendError } from "@/lib/http/errors"
 import { formatRelative } from "@/lib/utils/format"
 import type { Agent } from "@/services/agents"
 
-// The model that production is configured with.
-const DEFAULT_MODEL = "openai/gpt-oss-20b"
+// The same as NVIDIA_MODEL in Cortex/src/core/config.py.
+const DEFAULT_MODEL = "qwen/qwen4-35b-a3b"
 
 function CreateAgentDialog({
   open,

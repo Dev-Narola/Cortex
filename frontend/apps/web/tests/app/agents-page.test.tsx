@@ -83,7 +83,7 @@ describe("AgentsView", () => {
         name: "Researcher",
         description: "",
         system_prompt: "Cite every claim.",
-        model: "openai/gpt-oss-20b",
+        model: "qwen/qwen4-35b-a3b",
       }),
     )
   })

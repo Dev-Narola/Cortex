@@ -35,6 +35,7 @@ from src.conversation.domain.entities import (
 from src.conversation.infrastructure.llm.nvidia import (
     NVIDIAProvider,
 )
+from src.core.config import settings
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -87,11 +88,7 @@ class TestNvidiaProviderConstruction:
 
     def test_uses_default_model(self) -> None:
         p = NVIDIAProvider(api_key="k")
-        # The default is whatever ``settings.NVIDIA_MODEL``
-        # resolves to. The production default is
-        # ``openai/gpt-oss-20b`` (set in
-        # ``src/core/config.py``).
-        assert p.model
+        assert p.model == settings.NVIDIA_MODEL
 
     def test_uses_provided_model(self) -> None:
         p = NVIDIAProvider(
@@ -302,7 +299,7 @@ class TestNvidiaProviderFormat:
 
 
 class TestReasoningEffort:
-    """gpt-oss reasoning tokens count against max_tokens; NIM calls send
+    """Reasoning tokens count against max_tokens; NIM calls send
     the configured reasoning_effort (default "low"), OpenAI calls don't."""
 
     @pytest.mark.asyncio

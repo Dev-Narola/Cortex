@@ -1,7 +1,7 @@
 # ADR 0032: New embedding model, half-size vectors, ranking by a model
 
 - Status: accepted
-- Date: 2026-10-18, corrected 2026-12-30. Includes the former ADRs 0014 (embedding provider) and 0018 (reranking)
+- Date: 2026-10-18, corrected 2026-12-30, models changed 2027-01-01. Includes the former ADRs 0014 (embedding provider) and 0018 (reranking)
 
 ## Context
 
@@ -20,6 +20,14 @@ One free embedding model was left, `nvidia/nemotron-3-embed-1b`. It gives vector
 **3. A wrong size stops the app.** `EMBEDDING_DIMENSIONS` must be the same as the column, or the app does not start. Before, long vectors were cut without a word, and search quietly became bad.
 
 **4. The chat model does the ranking.** The two searches see the question and the passage apart. A reranker reads both together, which is more exact but too slow for all chunks. So it gets only the best 10, in one call, cut to 2,000 characters each, and gives each a score from 0 to 10. On an error, or after 15 seconds, the merged order is used.
+
+## Change of 2027-01-01
+
+It happened again. NVIDIA switched off the chat model `openai/gpt-oss-20b` on 2026-11-18 and `nvidia/nemotron-3-embed-1b` on 2026-11-23. The canary found it on its first run.
+
+- **Chat: `qwen/qwen4-35b-a3b`.** It passed four small checks: an answer with its source, a question without an answer in the sources, a ranking, and a tool call. Most calls took one to three seconds. This says little about quality; run the evals for that.
+- **Embedding: `nvidia/nemotron-3.5-embed-1b`.** Its documentation says 2,048 numbers, so the column stays. It was down at NVIDIA on that day, so **it is not tested**. The other embedding models on NVIDIA's list were down too or closed to our account. Until it works, search uses only keywords and new documents cannot be indexed.
+- NVIDIA says that the text part of the new embedding model is the old one, unchanged, so the stored vectors should still fit. We could not check it. When the model is back: embed some stored chunks again and compare. If they differ, clear the old vectors. Then run `reembed.py`, which also finishes the uploads that failed meanwhile.
 
 ## Consequences
 

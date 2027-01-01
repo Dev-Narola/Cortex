@@ -83,10 +83,11 @@ class Settings(BaseSettings):
 
     NVIDIA_API_KEY: str | None = None
     NVIDIA_BASE_URL: str = "https://integrate.api.nvidia.com/v1"
-    NVIDIA_MODEL: str = "openai/gpt-oss-20b"
-    # gpt-oss reasons before it answers and those hidden tokens count against
-    # max_tokens: default effort used 480-875 on a graph extraction prompt
-    # (truncating it), "low" about 178. "" for models that reject it.
+    # NVIDIA switches free models off without much notice (ADR-0032). Change the
+    # names here, not in the server's .env, so a deploy is enough.
+    NVIDIA_MODEL: str = "qwen/qwen4-35b-a3b"
+    # Hidden reasoning tokens count against max_tokens, so more effort can cut
+    # an answer off. "" for models that reject the parameter.
     NVIDIA_REASONING_EFFORT: str = "low"
 
     # Embeddings: ``openai`` or ``nvidia``. The width must equal the
@@ -94,7 +95,7 @@ class Settings(BaseSettings):
     # means re-embedding every chunk: scripts/reembed.py, ADR-0032.
     EMBEDDING_PROVIDER: str = "openai"
     EMBEDDING_MODEL: str = "text-embedding-3-large"  # with EMBEDDING_PROVIDER=openai
-    NVIDIA_EMBEDDING_MODEL: str = "nvidia/nemotron-3-embed-1b"
+    NVIDIA_EMBEDDING_MODEL: str = "nvidia/nemotron-3.5-embed-1b"
     EMBEDDING_DIMENSIONS: int = 2048
     EMBEDDING_BATCH_SIZE: int = 100
     EMBEDDING_TIMEOUT: float = 30.0
