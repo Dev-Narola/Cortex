@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 import redis
 
@@ -42,6 +44,8 @@ class _FakePipe:
 @pytest.fixture
 def limited(client, monkeypatch):  # noqa: F811 - pytest fixture injection
     monkeypatch.setattr(request_limits, "_redis", lambda: _FakeRedis.shared)
+    # The limits count by clock minute: a test that crosses one would count from zero.
+    monkeypatch.setattr(request_limits, "time", SimpleNamespace(time=lambda: 90))
     _FakeRedis.shared = _FakeRedis()
     return client
 
