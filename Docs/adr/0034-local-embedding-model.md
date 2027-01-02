@@ -11,7 +11,7 @@ When a chat model disappears, we change a name. When an embedding model disappea
 
 ## Decision
 
-Cortex runs `Snowflake/snowflake-arctic-embed-s` itself, on the processor of the server. It is a small open model (Apache 2.0) that gives vectors with 384 numbers. The Docker build downloads one fixed version of it from Hugging Face into the image. After that, no network is needed.
+Cortex runs `Snowflake/snowflake-arctic-embed-s` itself, on the processor of the server. It is a small open model (Apache 2.0) that gives vectors with 384 numbers. The Docker build downloads one fixed version of it from Hugging Face into the image. After that, no network is needed. ONNX Runtime, the library that runs the model, reports usage to Microsoft by default; Cortex turns that off.
 
 The API and the worker each load it on first use. The code is in `Cortex/src/embedding/infrastructure/providers/local.py`. OpenAI is still possible, for a server without enough memory: set `EMBEDDING_PROVIDER` to `openai` in `Cortex/docker/docker-compose.prod.yml`, which wins over `Cortex/.env`.
 

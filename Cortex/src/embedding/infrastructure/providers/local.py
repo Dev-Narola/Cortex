@@ -7,6 +7,7 @@ put the model into the image, so it imports nothing from ``src``.
 from __future__ import annotations
 
 import asyncio
+import os
 import threading
 from functools import lru_cache
 
@@ -25,6 +26,8 @@ _lock = threading.Lock()
 @lru_cache(maxsize=1)
 def _load():
     """The tokenizer and the model, downloaded on first use if they are not here yet."""
+    # Reports to Microsoft otherwise. Read only once, when the library is imported.
+    os.environ["ORT_DISABLE_TELEMETRY"] = "1"
     import onnxruntime
     from huggingface_hub import hf_hub_download
     from tokenizers import Tokenizer
