@@ -8,8 +8,8 @@ import { cn } from "../../utils/cn"
 export type SidebarItemState = "default" | "active" | "disabled"
 
 const STATE = {
-  default: "text-muted-foreground hover:bg-muted hover:text-foreground",
-  active: "bg-brand-soft text-brand-ink",
+  default: "text-muted-foreground hover:bg-glass hover:text-foreground",
+  active: "bg-glass-strong text-foreground shadow-soft [&_svg]:text-brand-ink",
   disabled: "opacity-50 pointer-events-none",
 } as const
 
@@ -30,7 +30,7 @@ const SidebarItem = forwardRef<HTMLAnchorElement, SidebarItemProps>(
     ref,
   ) => {
     const classNames = cn(
-      "flex h-8 items-center gap-2.5 rounded-md px-2.5 text-sm font-medium transition-colors duration-fast [@media(pointer:coarse)]:h-11",
+      "flex h-10 items-center gap-3 rounded-full px-3.5 text-sm font-medium transition-[background-color,color,box-shadow] duration-base [@media(pointer:coarse)]:h-11",
       "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
       STATE[state],
       className,

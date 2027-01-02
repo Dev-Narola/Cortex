@@ -1,15 +1,26 @@
-import { Section, type SectionProps, cn } from "@cortex/ui"
+import { type ReactNode, useId } from "react"
 
-/** A `Section` in the sizes of the website. */
-export function SiteSection({ title, description, className, ...props }: SectionProps) {
+/** A part of the website: a large title, and its cards below. */
+export function SiteSection({
+  id,
+  title,
+  description,
+  children,
+}: { id: string; title: string; description?: string; children: ReactNode }) {
+  const titleId = useId()
   return (
-    <Section
-      title={<span className="block text-2xl tracking-tight sm:text-[1.75rem]">{title}</span>}
-      description={
-        description ? <span className="block max-w-2xl text-base">{description}</span> : null
-      }
-      className={cn("scroll-mt-6 gap-8 pt-5", className)}
-      {...props}
-    />
+    <section id={id} aria-labelledby={titleId} className="flex flex-col gap-8 sm:gap-10">
+      <div>
+        <h2 id={titleId} className="text-4xl leading-[1.05] tracking-[-0.045em] sm:text-5xl">
+          {title}
+        </h2>
+        {description ? (
+          <p className="mt-4 max-w-2xl text-pretty text-muted-foreground sm:text-lg">
+            {description}
+          </p>
+        ) : null}
+      </div>
+      {children}
+    </section>
   )
 }

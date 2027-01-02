@@ -73,7 +73,7 @@ export function AuditLogDetail({
           </DrawerClose>
         </DrawerHeader>
         <DrawerBody>
-          <dl className="divide-y divide-divider border-t border-foreground">
+          <dl className="divide-y divide-foreground/[0.07]">
             <Row name="Person">
               {actor.name}
               <Id>{actor.id}</Id>

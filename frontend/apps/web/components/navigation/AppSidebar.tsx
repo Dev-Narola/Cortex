@@ -60,19 +60,19 @@ export function AppSidebar({ state, onNavigate }: AppSidebarProps): ReactNode {
     <Sidebar state={resolvedState} aria-label="Primary navigation">
       <SidebarWorkspace collapsed={resolvedState === "collapsed"} onNavigate={onNavigate} />
 
-      <div className="flex-1 overflow-y-auto py-3">
+      <div className="flex-1 overflow-y-auto py-4">
         <SidebarNav collapsed={resolvedState === "collapsed"} onNavigate={onNavigate} />
       </div>
 
       {state !== "mobile" ? (
-        <div className="p-2.5">
+        <div className="p-3">
           <TooltipRoot content={collapsed ? "Expand sidebar" : "Collapse sidebar"} side="right">
             <button
               type="button"
               onClick={() => setCollapsed((c) => !c)}
               aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
               aria-pressed={collapsed}
-              className="flex h-8 w-full cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="flex h-9 w-full cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-glass hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <Icon name={collapsed ? "ChevronsRight" : "ChevronsLeft"} className="h-4 w-4" />
             </button>

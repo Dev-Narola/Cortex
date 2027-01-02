@@ -87,7 +87,7 @@ function Anchor({ href, children }: { href?: string; children?: ReactNode }) {
 const COMPONENTS: Components = {
   a: Anchor,
   pre: ({ children }) => (
-    <pre className="my-3 overflow-x-auto rounded-xl bg-background-2 p-3 font-mono text-[0.8125rem] leading-relaxed">
+    <pre className="my-3 overflow-x-auto rounded-xl bg-background-2 p-4 font-mono text-[0.8125rem] leading-relaxed">
       {children}
     </pre>
   ),

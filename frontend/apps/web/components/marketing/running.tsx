@@ -40,21 +40,21 @@ const LIMITS = [
 export function Running() {
   return (
     <SiteSection id="running" title="For the person who runs it">
-      <div className="grid gap-12 xl:grid-cols-[minmax(0,1fr)_18rem] xl:gap-16">
-        <dl className="divide-y divide-divider border-y border-divider">
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_22rem]">
+        <dl className="glass reveal grid gap-x-10 gap-y-7 rounded-2xl p-5 sm:grid-cols-2 sm:p-7">
           {FACTS.map(([name, text]) => (
-            <div key={name} className="py-4 sm:grid sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-6">
-              <dt className="text-base font-semibold">{name}</dt>
-              <dd className="max-w-[70ch] text-base text-muted-foreground">{text}</dd>
+            <div key={name}>
+              <dt className="text-lg font-medium tracking-[-0.02em]">{name}</dt>
+              <dd className="mt-1 text-muted-foreground">{text}</dd>
             </div>
           ))}
         </dl>
-        <div>
-          <h3 className="text-base font-semibold">Know the limits</h3>
-          <ul className="mt-3 flex flex-col gap-4 text-sm text-muted-foreground">
+        <div className="reveal rounded-2xl bg-mark p-5 text-mark-foreground sm:p-7">
+          <h3 className="text-2xl tracking-[-0.03em]">Know the limits</h3>
+          <ul className="mt-5 flex flex-col gap-4 text-sm">
             {LIMITS.map(([limit, text]) => (
               <li key={limit}>
-                <span className="font-medium text-foreground">{limit}</span> {text}
+                <span className="font-semibold">{limit}</span> {text}
               </li>
             ))}
           </ul>

@@ -1,4 +1,4 @@
-/** The stage a document is in, as a thin bar and a word. The bar moves only when the status does. */
+/** The stage a document is in, as a thin bar and a word. The bar grows only when the status changes. */
 
 import type { ReactNode } from "react"
 
@@ -28,9 +28,9 @@ export function DocumentIngestionProgress({
       aria-valuemax={100}
       aria-label={label}
     >
-      <div className="h-1 w-16 shrink-0 overflow-hidden rounded-sm bg-secondary" aria-hidden>
+      <div className="h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-secondary" aria-hidden>
         <div
-          className="h-full bg-foreground transition-[width] duration-base ease-out-quint"
+          className="shimmer h-full rounded-full bg-brand transition-[width] duration-base ease-out-quint"
           style={{ width: `${value}%` }}
         />
       </div>

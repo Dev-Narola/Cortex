@@ -35,7 +35,7 @@ export function AgentRunView({ agentId, runId }: { agentId: string; runId: strin
   const agent = agents.data?.items.find((a) => a.id === agentId)
 
   return (
-    <div className="flex max-w-6xl flex-col gap-8" data-testid="agent-run-page">
+    <div className="mx-auto flex max-w-7xl flex-col gap-6" data-testid="agent-run-page">
       <PageHeader
         breadcrumb={
           <Link
@@ -61,8 +61,8 @@ export function AgentRunView({ agentId, runId }: { agentId: string; runId: strin
           data-testid="agent-run-header-error"
         />
       ) : (
-        <div className="grid items-start gap-x-12 gap-y-8 xl:grid-cols-[minmax(0,1fr)_17rem]">
-          <div className="flex min-w-0 flex-col gap-8" data-run-status={run?.status}>
+        <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_17rem]">
+          <div className="flex min-w-0 flex-col gap-5" data-run-status={run?.status}>
             {isPending ? (
               <output className="block space-y-8" data-testid="agent-run-header-loading">
                 <span className="sr-only">Loading run…</span>
@@ -75,7 +75,7 @@ export function AgentRunView({ agentId, runId }: { agentId: string; runId: strin
               </output>
             ) : run ? (
               <>
-                <p className="whitespace-pre-wrap break-words rounded-xl bg-background-2 px-5 py-4 text-base font-medium">
+                <p className="whitespace-pre-wrap break-words rounded-2xl bg-primary px-6 py-5 text-lg text-primary-foreground">
                   <span className="sr-only">Task: </span>
                   {run.input}
                 </p>
@@ -95,7 +95,7 @@ export function AgentRunView({ agentId, runId }: { agentId: string; runId: strin
 
           {run ? (
             <Section title="About this run">
-              <dl className="-mt-2 divide-y divide-divider text-sm">
+              <dl className="-mt-2 divide-y divide-foreground/[0.07] text-sm">
                 <Fact label="State">
                   <Badge variant={STATE[run.status].variant}>{STATE[run.status].label}</Badge>
                 </Fact>

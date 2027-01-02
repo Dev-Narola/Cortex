@@ -38,10 +38,14 @@ export function UsageBreakdown() {
           what="the usage by type"
           error={error}
           onRetry={refetch}
-          className="border-0 py-0"
+          className="bg-transparent p-0 shadow-none"
         />
       ) : isLoading || !data ? (
-        <RowsSkeleton what="usage by type" data-testid="usage-breakdown-skeleton" />
+        <RowsSkeleton
+          what="usage by type"
+          className="bg-transparent p-0 shadow-none sm:px-0"
+          data-testid="usage-breakdown-skeleton"
+        />
       ) : types.length === 0 ? (
         <p data-testid="usage-breakdown-empty" className="text-sm text-muted-foreground">
           No usage yet this month. It appears here after Cortex indexes a document or answers a
@@ -49,7 +53,7 @@ export function UsageBreakdown() {
         </p>
       ) : (
         <Table data-testid="usage-breakdown">
-          <TableHeader className="border-t-0">
+          <TableHeader>
             <TableRow>
               <TableHead className="pl-0">Type</TableHead>
               <TableHead align="right">Amount</TableHead>
@@ -78,8 +82,11 @@ export function UsageBreakdown() {
                   {total > 0 ? (
                     <TableCell className="hidden sm:table-cell">
                       <div className="flex items-center gap-3">
-                        <div aria-hidden className="h-1 flex-1 bg-secondary">
-                          <div className="h-1 bg-foreground" style={{ width: `${share}%` }} />
+                        <div aria-hidden className="h-2 flex-1 rounded-full bg-secondary">
+                          <div
+                            className="h-2 rounded-full bg-chart-2"
+                            style={{ width: `${share}%` }}
+                          />
                         </div>
                         <span className="tabular w-10 text-right text-xs text-muted-foreground">
                           {share}%

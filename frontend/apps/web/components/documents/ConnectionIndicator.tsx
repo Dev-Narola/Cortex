@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react"
 
-import { cn } from "@cortex/ui"
+import { StatusDot } from "@cortex/ui"
 
 import type { WebSocketState } from "@/lib/websocket/client"
 
@@ -19,15 +19,9 @@ export function ConnectionIndicator({ state }: { state: WebSocketState }): React
   return (
     <output
       aria-live="polite"
-      className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs text-muted-foreground"
+      className="inline-flex items-center gap-2 whitespace-nowrap text-xs text-muted-foreground"
     >
-      <span
-        aria-hidden
-        className={cn(
-          "h-1.5 w-1.5 rounded-full",
-          state === "open" ? "bg-success" : state === "polling" ? "bg-warning" : "bg-faint",
-        )}
-      />
+      <StatusDot tone={state === "open" ? "success" : state === "polling" ? "warning" : "idle"} />
       {COPY[state]}
     </output>
   )

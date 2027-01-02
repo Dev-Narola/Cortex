@@ -35,7 +35,7 @@ const ToastViewport = forwardRef<
 ToastViewport.displayName = ToastPrimitive.Viewport.displayName
 
 const toastVariants = cva(
-  "group pointer-events-auto relative flex w-full items-center justify-between space-x-4 overflow-hidden rounded-xl border border-border-strong bg-popover p-4 pr-8 text-popover-foreground shadow-lg data-[state=open]:animate-rise-in",
+  "group pointer-events-auto relative flex w-full items-center justify-between space-x-4 overflow-hidden glass-float rounded-xl border border-transparent p-4 pr-8 text-popover-foreground data-[state=open]:animate-rise-in",
   {
     variants: {
       variant: {
@@ -66,7 +66,7 @@ const ToastClose = forwardRef<
   <ToastPrimitive.Close
     ref={ref}
     className={cn(
-      "absolute right-1 top-1 rounded-md p-1 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+      "absolute right-1.5 top-1.5 rounded-full p-1 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
       className,
     )}
     toast-close=""
@@ -107,7 +107,7 @@ const ToastAction = forwardRef<
   <ToastPrimitive.Action
     ref={ref}
     className={cn(
-      "inline-flex h-8 shrink-0 items-center justify-center rounded-md border border-border bg-transparent px-3 text-sm font-medium transition-colors hover:bg-secondary focus:outline-none focus:ring-1 focus:ring-ring disabled:pointer-events-none disabled:opacity-50",
+      "inline-flex h-8 shrink-0 items-center justify-center rounded-full border border-border-strong bg-transparent px-3.5 text-sm font-medium transition-colors hover:bg-secondary focus:outline-none focus:ring-1 focus:ring-ring disabled:pointer-events-none disabled:opacity-50",
       className,
     )}
     {...props}

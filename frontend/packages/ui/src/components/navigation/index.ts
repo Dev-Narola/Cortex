@@ -1,6 +1,6 @@
 export { Tabs, TabsContent, TabsList, TabsTrigger } from "./Tabs"
 
-export { Logo, type LogoProps, type LogoSize } from "./Logo"
+export { Logo, LogoMark, type LogoMarkProps, type LogoProps, type LogoSize } from "./Logo"
 
 export {
   Sidebar,

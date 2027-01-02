@@ -51,7 +51,7 @@ export function InlineRename({ initialTitle, isSaving, onSubmit, onCancel }: Inl
           aria-invalid={isEmpty || undefined}
           aria-describedby={isEmpty ? "rename-error" : undefined}
           maxLength={512}
-          className="flex-1 px-2"
+          className="flex-1 px-3"
         />
         <Button
           type="submit"

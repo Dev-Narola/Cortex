@@ -74,6 +74,6 @@ describe("Input", () => {
   it("renders a different `size`", () => {
     render(<Input size="lg" placeholder="Email" />)
     const wrapper = screen.getByPlaceholderText("Email").parentElement
-    expect(wrapper?.className).toMatch(/h-11/)
+    expect(wrapper?.className).toMatch(/h-12/)
   })
 })

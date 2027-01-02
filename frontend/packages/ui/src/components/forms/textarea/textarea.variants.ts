@@ -2,7 +2,7 @@ import { type VariantProps, cva } from "class-variance-authority"
 
 export const textareaVariants = cva(
   [
-    "flex w-full items-start gap-2 rounded-md border bg-background px-3 py-2 text-sm text-foreground",
+    "flex w-full items-start gap-2 rounded-xl border bg-card px-4 py-3 text-sm text-foreground",
     "transition-colors",
     "focus-within:outline-none focus-within:border-ring focus-within:ring-1 focus-within:ring-ring",
     "disabled:cursor-not-allowed disabled:opacity-50",

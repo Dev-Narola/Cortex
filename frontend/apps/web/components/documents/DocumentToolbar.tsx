@@ -55,12 +55,12 @@ export function DocumentToolbar({
   onSortChange,
 }: DocumentToolbarProps): ReactNode {
   return (
-    <div className="flex flex-col gap-x-6 gap-y-3 border-b border-foreground lg:flex-row-reverse lg:items-end lg:justify-between">
-      <div className="flex items-center gap-2 lg:pb-2">
+    <div className="flex flex-col gap-x-6 gap-y-3 pb-4 lg:flex-row-reverse lg:items-center lg:justify-between">
+      <div className="flex items-center gap-2">
         <Input
           type="search"
           prefix={<Icon name="Search" size="sm" tone="muted" />}
-          placeholder="Search by name"
+          placeholder="Find by name"
           value={query}
           onChange={(e) => onQueryChange(e.target.value)}
           aria-label="Search documents"
@@ -89,7 +89,7 @@ export function DocumentToolbar({
       </div>
 
       {/* Looks like tabs, but filters one list: toggle buttons, not a tablist. */}
-      <fieldset className="-mb-px flex min-w-0 items-center gap-5 overflow-x-auto overflow-y-hidden">
+      <fieldset className="flex w-fit min-w-0 max-w-full items-center gap-1 overflow-x-auto overflow-y-hidden rounded-full bg-muted p-1">
         <legend className="sr-only">Filter by status</legend>
         {(Object.keys(STATUS_LABEL) as DocumentStatusFilter[]).map((value) => (
           <button
@@ -98,18 +98,18 @@ export function DocumentToolbar({
             aria-pressed={status === value}
             onClick={() => onStatusChange(value)}
             className={cn(
-              "inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap border-b-2 py-2.5 text-sm font-medium transition-colors duration-fast [@media(pointer:coarse)]:min-h-11",
-              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              "inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-4 py-1.5 text-sm font-medium transition-colors duration-fast [@media(pointer:coarse)]:min-h-11",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               status === value
-                ? "border-primary text-foreground"
-                : "border-transparent text-muted-foreground hover:text-foreground",
+                ? "bg-primary text-primary-foreground"
+                : "text-muted-foreground hover:text-foreground",
             )}
           >
             {STATUS_LABEL[value]}
             <span
               className={cn(
                 "tabular text-xs font-normal",
-                value === "failed" && counts.failed > 0 ? "text-error" : "text-faint",
+                value === "failed" && counts.failed > 0 && status !== value && "text-error",
               )}
             >
               {counts[value]}

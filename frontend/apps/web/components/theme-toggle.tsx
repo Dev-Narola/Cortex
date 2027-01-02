@@ -46,6 +46,7 @@ export function ThemeToggle() {
         <Button
           variant="ghost"
           size="icon"
+          className="glass"
           aria-label={`Theme: ${current ? OPTIONS.find((o) => o.value === current)?.label : "loading"}`}
         >
           <TriggerIcon className="h-4 w-4" />

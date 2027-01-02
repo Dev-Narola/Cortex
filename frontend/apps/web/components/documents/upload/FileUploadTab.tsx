@@ -4,7 +4,7 @@
 
 import { type ChangeEvent, type DragEvent, type ReactNode, useId, useRef, useState } from "react"
 
-import { Button, Icon, cn } from "@cortex/ui"
+import { Button, Icon, Orb, cn } from "@cortex/ui"
 
 import { ALLOWED_EXTENSIONS, MAX_FILE_SIZE_LABEL } from "@/lib/documents/upload.schema"
 
@@ -49,12 +49,16 @@ export function FileUploadTab({ file, onChange, disabled }: FileUploadTabProps):
         onDragLeave={() => setIsDragging(false)}
         onDrop={handleDrop}
         className={cn(
-          "relative block cursor-pointer rounded-xl border border-dashed border-input px-5 py-8 transition-colors",
+          "relative flex cursor-pointer flex-col items-center rounded-xl border border-dashed border-input px-5 py-8 text-center transition-colors",
           "focus-within:ring-2 focus-within:ring-ring",
-          isDragging ? "border-primary bg-brand-soft" : "hover:bg-muted",
+          isDragging ? "border-brand bg-brand-soft" : "hover:bg-muted",
           disabled && "pointer-events-none opacity-60",
         )}
       >
+        <Orb
+          tone={isDragging ? "orange" : "green"}
+          className={cn("mb-4 w-14", isDragging ? "animate-breathe" : "animate-float")}
+        />
         <span className="block text-base font-medium text-foreground">
           Drop a file here, or <span className="text-brand-ink underline">choose one</span>
         </span>
@@ -73,7 +77,7 @@ export function FileUploadTab({ file, onChange, disabled }: FileUploadTabProps):
       </label>
 
       {file ? (
-        <div className="flex items-center justify-between gap-3 border-y border-divider py-2">
+        <div className="flex items-center justify-between gap-3 rounded-full bg-muted py-1 pr-1 pl-4">
           <p className="min-w-0 truncate text-sm font-medium" title={file.name}>
             {file.name}
           </p>

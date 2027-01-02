@@ -18,7 +18,7 @@ export function InterruptedBanner({ conversationId, content }: InterruptedBanner
     <output
       aria-live="polite"
       data-interrupted-banner
-      className="mt-6 flex max-w-[42rem] flex-wrap items-center gap-x-4 gap-y-2 border-t border-warning pt-3 text-sm"
+      className="mt-6 flex max-w-[42rem] flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-warning bg-card px-4 py-3 text-sm"
     >
       <span className="min-w-0 flex-1">
         <span className="block font-semibold text-foreground">Response interrupted</span>

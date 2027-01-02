@@ -28,7 +28,7 @@ export function MessageInput({ value, onChange, onSubmit, disabled = false }: Me
 
   return (
     <form onSubmit={send} aria-label="Ask a question">
-      <div className="flex items-end gap-2 rounded-xl border border-input bg-background p-1.5 pl-3 transition-colors focus-within:border-ring focus-within:ring-1 focus-within:ring-ring">
+      <div className="flex items-end gap-2 rounded-[1.75rem] border border-input bg-card p-2 pl-5 shadow-soft transition-colors focus-within:border-ring focus-within:ring-1 focus-within:ring-ring">
         <Textarea
           aria-label="Your question"
           aria-invalid={excess > 0 || undefined}
@@ -58,7 +58,7 @@ export function MessageInput({ value, onChange, onSubmit, disabled = false }: Me
           {MAX_QUESTION_CHARS.toLocaleString()}.
         </p>
       ) : null}
-      <p className="mt-1.5 hidden text-xs text-faint sm:block">
+      <p className="mt-2 hidden pl-5 text-xs text-faint sm:block">
         Enter sends, Shift+Enter adds a line
       </p>
     </form>

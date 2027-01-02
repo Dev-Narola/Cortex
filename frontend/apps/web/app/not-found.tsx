@@ -1,20 +1,25 @@
 import Link from "next/link"
 
-import { Button, Logo, PageHeader } from "@cortex/ui"
+import { Aura, Aurora, Button, DotNumber, Logo, PageHeader } from "@cortex/ui"
 
 export default function NotFound() {
   return (
-    <main id="main" className="mx-auto min-h-dvh max-w-xl px-5 pt-[16vh] pb-12">
+    <div className="relative isolate flex min-h-dvh flex-col overflow-hidden px-4 py-6 sm:px-10 lg:py-8">
+      <Aurora />
       <Logo />
-      <div className="mt-10 border-t border-foreground pt-5">
+      <main id="main" className="m-auto w-full max-w-xl animate-rise-in py-10">
+        <Aura tone="orange" className="flex h-64 items-center justify-center">
+          <DotNumber value="404" className="h-24 sm:h-28" />
+        </Aura>
         <PageHeader
+          className="mt-8"
           title="There is no page at this address"
           description="The link may be old, or the address may have a typing mistake. Go to the start page and look from there."
         />
-      </div>
-      <Button asChild className="mt-6">
-        <Link href="/">Go to the start page</Link>
-      </Button>
-    </main>
+        <Button asChild className="mt-6">
+          <Link href="/">Go to the start page</Link>
+        </Button>
+      </main>
+    </div>
   )
 }

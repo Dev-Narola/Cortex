@@ -19,23 +19,23 @@ export function ConversationHeader({ title }: { title?: string | null }) {
   useEffect(() => setHistoryOpen(false), [pathname])
 
   return (
-    <div className="flex items-center gap-2 border-b border-border px-2 py-1.5 md:sr-only">
+    <div className="flex items-center gap-2 px-2 pt-2 lg:sr-only">
       <Button
         variant="ghost"
         size="icon"
-        className="md:hidden"
+        className="lg:hidden"
         onClick={() => setHistoryOpen(true)}
         aria-label="Show conversations"
       >
         <Icon name="PanelLeft" tone="current" />
       </Button>
-      <h1 className="min-w-0 flex-1 truncate text-sm font-semibold" title={title ?? undefined}>
+      <h1 className="min-w-0 flex-1 truncate text-sm font-medium" title={title ?? undefined}>
         {title ?? "New conversation"}
       </h1>
       <Button
         variant="ghost"
         size="icon"
-        className="md:hidden"
+        className="lg:hidden"
         onClick={() => router.push("/chat" as never)}
         aria-label="Start a new conversation"
       >
@@ -45,10 +45,10 @@ export function ConversationHeader({ title }: { title?: string | null }) {
         <DrawerContent
           side="left"
           aria-describedby={undefined}
-          className="w-80 gap-0 p-0 md:hidden"
+          className="w-80 gap-0 p-0 lg:hidden"
         >
           <DrawerTitle className="sr-only">Conversations</DrawerTitle>
-          <ConversationHistory className="border-r-0" onNavigate={() => setHistoryOpen(false)} />
+          <ConversationHistory onNavigate={() => setHistoryOpen(false)} />
         </DrawerContent>
       </Drawer>
     </div>

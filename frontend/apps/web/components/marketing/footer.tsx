@@ -9,10 +9,10 @@ const LINK =
 
 export function Footer() {
   return (
-    <footer className="border-t border-border" data-testid="marketing-footer">
+    <footer data-testid="marketing-footer">
       <Container
         size="xl"
-        className="flex flex-col gap-4 py-8 text-sm md:flex-row md:items-center md:justify-between"
+        className="flex flex-col gap-4 pb-8 text-sm md:flex-row md:items-center md:justify-between"
       >
         <div className="flex items-center gap-4">
           <Logo size="sm" />

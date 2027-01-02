@@ -1,13 +1,13 @@
 import { type VariantProps, cva } from "class-variance-authority"
 
-/** A box is the exception: use it for one thing that stands apart, not for every section. */
-export const cardVariants = cva("rounded-xl border border-border text-card-foreground", {
+/** A solid sheet, for what has to stand clear of the light behind it. Most panes are `Section`. */
+export const cardVariants = cva("rounded-xl text-card-foreground shadow-soft", {
   variants: {
     variant: {
       default: "bg-card",
-      quiet: "border-transparent bg-background-2",
+      quiet: "bg-background-2 shadow-none",
       interactive:
-        "cursor-pointer bg-card transition-colors duration-fast hover:border-border-strong hover:bg-background-2",
+        "cursor-pointer bg-card transition-[translate,box-shadow] duration-base ease-out-quint hover:-translate-y-0.5 hover:shadow-lg",
     },
     padding: { none: "", sm: "p-3", md: "p-5", lg: "p-6" },
   },

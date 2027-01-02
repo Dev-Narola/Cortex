@@ -1,124 +1,162 @@
 /**
  * Design tokens: every colour, size and font of the web app. See Docs/frontend/design-system.md.
  *
- * Two colours carry a meaning. Pen blue (`primary`, `brand`) is what you can do or where you are.
- * Marker yellow (`mark`) is what a document says: citation numbers, matching words, quoted
- * evidence. Everything else is neutral. Text colours reach 4.5:1 on every surface they stand on.
+ * A soft grey page with coloured light behind it, glass on top, and near-black for what you can
+ * press. Lime (`mark`) is the marker pen: citation numbers, matching words, quoted evidence, and
+ * the line in the logo. Text colours reach 4.5:1 on every surface they stand on.
  */
 
 :root {
-  --background: #ffffff;
-  --background-2: #f4f5f7; /* sidebar, table heads, quiet panels */
-  --card: #ffffff;
-  --card-foreground: #12151c;
-  --popover: #ffffff;
-  --popover-foreground: #12151c;
-  --foreground: #12151c;
-  --muted-foreground: #4d5564;
-  --faint: #626a79;
-  --muted: rgba(18, 21, 28, 0.05); /* hover */
-  --secondary: #e9ebef;
-  --secondary-foreground: #12151c;
-  --border: #dfe2e8;
-  --border-strong: #b9bfcb;
-  --divider: #ebedf1;
-  --input: #838b9a; /* 3:1, so the edge of a field is visible */
+  --background: #eceeec;
+  --background-2: #f5f7f5; /* quiet panels: code, table heads */
+  --card: #fdfefd;
+  --card-foreground: #14171a;
+  --popover: #fdfefd;
+  --popover-foreground: #14171a;
+  --foreground: #14171a;
+  --muted-foreground: #474d52;
+  --faint: #545b60;
+  --muted: rgba(20, 23, 26, 0.06); /* hover */
+  --secondary: #dfe4e0;
+  --secondary-foreground: #14171a;
+  --border: #d3d9d5;
+  --border-strong: #a9b2ac;
+  --divider: #dde2de;
+  --input: #78827c; /* 3:1, so the edge of a field is visible */
 
-  --primary: #1d45c4;
-  --primary-hover: #16359a;
+  --primary: #14171a;
+  --primary-hover: #30363b;
   --primary-foreground: #ffffff;
-  --ring: #1d45c4;
-  --brand: #1d45c4;
-  --brand-ink: #1d45c4;
-  --brand-soft: #ebf0fd;
-  --brand-border: #b7c7f4;
-  --accent: #ebf0fd;
-  --accent-foreground: #12151c;
+  --ring: #1a7a37;
+  --brand: #1a7a37;
+  --brand-ink: #16652e;
+  --brand-soft: #dcefd9;
+  --brand-border: #a5d1a6;
+  --accent: #dcefd9;
+  --accent-foreground: #14171a;
 
-  --mark: #ffdf3d;
-  --mark-soft: #fff3b0;
-  --mark-foreground: #1b1804; /* text on --mark, in both themes */
+  --mark: #d8f500;
+  --mark-soft: #ebfa8f;
+  --mark-foreground: #171a05; /* text on --mark, in both themes */
 
-  --success: #17704a;
-  --warning: #845300;
-  --error: #b3261e;
-  --destructive: #b3261e;
+  --success: #16652e;
+  --warning: #7d4a00;
+  --error: #ab2219;
+  --destructive: #ab2219;
   --destructive-foreground: #ffffff;
-  --info: #1d45c4;
+  --info: #16652e;
 
   /* Entity types in the graph and series in charts. */
-  --chart-1: #1d45c4;
-  --chart-2: #0e7c74;
-  --chart-3: #a8460f;
-  --chart-4: #7a3ea8;
-  --chart-5: #55606f;
-  --chart-6: #a3275f;
+  --chart-1: #1f8a3f;
+  --chart-2: #d4520a;
+  --chart-3: #2f62c9;
+  --chart-4: #7d3fb0;
+  --chart-5: #59615c;
+  --chart-6: #c02a66;
 
-  --radius-sm: 2px;
-  --radius-md: 4px;
-  --radius-lg: 4px;
-  --radius-xl: 6px;
-  --radius-2xl: 6px;
+  /* Glass lets the light behind it through. It needs no blur: that light is soft already. */
+  --glass: rgba(255, 255, 255, 0.6);
+  --glass-strong: rgba(255, 255, 255, 0.82);
+  --glass-line: rgba(255, 255, 255, 0.85);
 
-  /* Only for what floats: menus, dialogs, toasts. */
-  --shadow-lg: 0 1px 2px rgba(18, 21, 28, 0.08), 0 8px 24px -6px rgba(18, 21, 28, 0.18);
-  --shadow-xl: 0 2px 4px rgba(18, 21, 28, 0.08), 0 20px 48px -12px rgba(18, 21, 28, 0.28);
+  /* The moving light behind the page, at its strongest point. */
+  --aurora-1: #c9ebbd;
+  --aurora-2: #fdd2a8;
+  --aurora-3: #cbdaf4;
+  --aurora-4: #fbcbd9;
+
+  /* The gradient cards, the same in both themes. White stands on a `core`, ink on an `edge`. */
+  --aura-ink: #14171a;
+  --aura-paper: #ffffff;
+  --aura-green-edge: #f3b683;
+  --aura-green-glow: #6cc84f;
+  --aura-green-core: #23913a;
+  --aura-green-deep: #0b5220;
+  --aura-orange-edge: #a9c0de;
+  --aura-orange-glow: #ffab3d;
+  --aura-orange-core: #e5560a;
+  --aura-orange-deep: #ff8f78;
+  --aura-rose-edge: #f6c6d3;
+  --aura-rose-glow: #ff8fb4;
+  --aura-rose-core: #e0336f;
+  --aura-blue-glow: #8fc0ff;
+  --aura-blue-core: #2f6fd6;
+
+  --radius-sm: 6px;
+  --radius-md: 12px;
+  --radius-lg: 14px;
+  --radius-xl: 20px;
+  --radius-2xl: 28px;
+
+  --shadow-soft: 0 1px 2px rgba(20, 23, 26, 0.04), 0 12px 32px -16px rgba(20, 23, 26, 0.16);
+  --shadow-lg: 0 2px 4px rgba(20, 23, 26, 0.06), 0 16px 40px -12px rgba(20, 23, 26, 0.22);
+  --shadow-xl: 0 4px 8px rgba(20, 23, 26, 0.06), 0 32px 72px -20px rgba(20, 23, 26, 0.34);
 
   /* Three voices: sans is Cortex, serif is a document, mono is the machine. */
-  --font-sans: var(--font-plex-sans), system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-sans: var(--font-geist), system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-serif: var(--font-plex-serif), Georgia, "Times New Roman", serif;
   --font-mono: var(--font-plex-mono), ui-monospace, "Cascadia Code", monospace;
 
   --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
-  --duration-fast: 120ms;
-  --duration-base: 200ms;
+  --duration-fast: 140ms;
+  --duration-base: 240ms;
 }
 
 .dark {
-  --background: #0f1217;
-  --background-2: #151920;
-  --card: #151920;
-  --card-foreground: #e8ebf0;
-  --popover: #1b2029;
-  --popover-foreground: #e8ebf0;
-  --foreground: #e8ebf0;
-  --muted-foreground: #aab2c0;
-  --faint: #8790a0;
-  --muted: rgba(232, 235, 240, 0.07);
-  --secondary: #262c37;
-  --secondary-foreground: #e8ebf0;
-  --border: #2a303b;
-  --border-strong: #454e5d;
-  --divider: #20252e;
-  --input: #697284;
+  --background: #0c0f0d;
+  --background-2: #141816;
+  --card: #1a1f1c;
+  --card-foreground: #edf1ee;
+  --popover: #1c211e;
+  --popover-foreground: #edf1ee;
+  --foreground: #edf1ee;
+  --muted-foreground: #bcc5bf;
+  --faint: #adb6b0;
+  --muted: rgba(237, 241, 238, 0.08);
+  --secondary: #2a312d;
+  --secondary-foreground: #edf1ee;
+  --border: #2b322e;
+  --border-strong: #4b554f;
+  --divider: #252b28;
+  --input: #6f7a74;
 
-  --primary: #9bb1ff;
-  --primary-hover: #b8c7ff;
-  --primary-foreground: #0c1330;
-  --ring: #9bb1ff;
-  --brand: #9bb1ff;
-  --brand-ink: #9bb1ff;
-  --brand-soft: #1c2336;
-  --brand-border: #3a4876;
-  --accent: #1c2336;
-  --accent-foreground: #e8ebf0;
+  --primary: #edf1ee;
+  --primary-hover: #ffffff;
+  --primary-foreground: #0c0f0d;
+  --ring: #86d98f;
+  --brand: #86d98f;
+  --brand-ink: #94de9c;
+  --brand-soft: #1a3321;
+  --brand-border: #35603f;
+  --accent: #1a3321;
+  --accent-foreground: #edf1ee;
 
-  --mark-soft: #3f3b1f;
+  --mark-soft: #3f4711;
 
-  --success: #63c796;
-  --warning: #e5b04f;
-  --error: #f28b82;
-  --destructive: #f28b82;
+  --success: #7ed48a;
+  --warning: #eab04e;
+  --error: #f8a098;
+  --destructive: #f8a098;
   --destructive-foreground: #2a0806;
-  --info: #9bb1ff;
+  --info: #7ed48a;
 
-  --chart-1: #9bb1ff;
-  --chart-2: #4fc3b8;
-  --chart-3: #f0a070;
-  --chart-4: #cfa0ee;
-  --chart-5: #a3adbd;
-  --chart-6: #f08cb4;
+  --chart-1: #6fd07f;
+  --chart-2: #ff9a55;
+  --chart-3: #8fb4ff;
+  --chart-4: #cda2f0;
+  --chart-5: #a5afa9;
+  --chart-6: #ff8fb4;
 
-  --shadow-lg: 0 1px 2px rgba(0, 0, 0, 0.5), 0 10px 28px -8px rgba(0, 0, 0, 0.7);
-  --shadow-xl: 0 2px 4px rgba(0, 0, 0, 0.5), 0 24px 56px -12px rgba(0, 0, 0, 0.8);
+  --glass: rgba(255, 255, 255, 0.05);
+  --glass-strong: rgba(255, 255, 255, 0.08);
+  --glass-line: rgba(255, 255, 255, 0.1);
+
+  --aurora-1: #0d3319;
+  --aurora-2: #3d1e0a;
+  --aurora-3: #132345;
+  --aurora-4: #381325;
+
+  --shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.3), 0 16px 36px -18px rgba(0, 0, 0, 0.6);
+  --shadow-lg: 0 2px 4px rgba(0, 0, 0, 0.4), 0 16px 40px -12px rgba(0, 0, 0, 0.7);
+  --shadow-xl: 0 4px 8px rgba(0, 0, 0, 0.4), 0 32px 72px -20px rgba(0, 0, 0, 0.85);
 }

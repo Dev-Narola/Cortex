@@ -1,0 +1,233 @@
+/**
+ * Light, glass and the drawings. What repeats moves with `transform` and `opacity`, which the
+ * graphics card does alone, so the page stays fast on a slow computer. The one exception is the
+ * single line of words of `text-shimmer`.
+ * motion.css stops all of it for people who ask for less motion.
+ */
+
+@layer components {
+  /* A pane of glass. The light behind it is soft already, so it needs no blur. */
+  .glass {
+    background-color: var(--glass);
+    box-shadow: inset 0 0 0 1px var(--glass-line), var(--shadow-soft);
+  }
+
+  /* For glass that floats over text: menus, dialogs, the bar with the question field. */
+  .glass-float {
+    background-color: color-mix(in srgb, var(--popover) 84%, transparent);
+    box-shadow: inset 0 0 0 1px var(--glass-line), var(--shadow-lg);
+    backdrop-filter: blur(20px) saturate(1.6);
+  }
+
+  /* A sheet of glass in a picture: clearer than a menu, so that the balls behind it show. */
+  .glass-sheet {
+    background-color: color-mix(in srgb, var(--aura-paper) 30%, transparent);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.6), var(--shadow-lg);
+    backdrop-filter: blur(10px) saturate(1.4);
+  }
+
+  /* The coloured light behind the page. */
+  .aurora {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  .aurora > span {
+    position: absolute;
+    width: var(--size);
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: radial-gradient(
+      closest-side,
+      var(--tint),
+      color-mix(in srgb, var(--tint) 55%, transparent) 45%,
+      transparent
+    );
+    animation: drift var(--time) ease-in-out infinite alternate;
+  }
+  .aurora > :nth-child(1) {
+    --tint: var(--aurora-1);
+    --size: 62vmax;
+    --time: 34s;
+    --x: 14vmax;
+    --y: 10vmax;
+    top: -30vmax;
+    left: -18vmax;
+  }
+  .aurora > :nth-child(2) {
+    --tint: var(--aurora-2);
+    --size: 56vmax;
+    --time: 41s;
+    --x: -16vmax;
+    --y: 12vmax;
+    top: -26vmax;
+    right: -14vmax;
+  }
+  .aurora > :nth-child(3) {
+    --tint: var(--aurora-3);
+    --size: 58vmax;
+    --time: 47s;
+    --x: -12vmax;
+    --y: -14vmax;
+    right: -20vmax;
+    bottom: -30vmax;
+  }
+  .aurora > :nth-child(4) {
+    --tint: var(--aurora-4);
+    --size: 44vmax;
+    --time: 38s;
+    --x: 18vmax;
+    --y: -10vmax;
+    bottom: -26vmax;
+    left: 8vmax;
+  }
+
+  /* A card of moving colour. Where the number stands it stays near the `core` colour at every
+     moment, so that white reaches 3:1 on it. */
+  .aura {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    border-radius: var(--radius-2xl);
+    color: var(--aura-paper);
+    box-shadow: var(--shadow-soft);
+  }
+  .aura::before,
+  .aura::after {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    pointer-events: none;
+  }
+  .aura::before {
+    inset: -18%;
+    animation: aura-drift 11s ease-in-out infinite alternate;
+  }
+  /* The light that runs along the edge of the glass. */
+  .aura::after {
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28), inset 0 0 44px rgba(255, 255, 255, 0.28);
+  }
+  .aura-green::before {
+    background: radial-gradient(
+      115% 96% at 50% 104%,
+      var(--aura-green-deep) 8%,
+      var(--aura-green-core) 46%,
+      var(--aura-green-core) 76%,
+      var(--aura-green-glow) 86%,
+      var(--aura-green-edge) 98%
+    );
+  }
+  .aura-orange::before {
+    background: radial-gradient(
+        64% 66% at 51% 54%,
+        var(--aura-orange-core) 46%,
+        var(--aura-orange-glow) 74%,
+        transparent 100%
+      ), linear-gradient(118deg, var(--aura-orange-edge) 30%, var(--aura-orange-deep) 74%);
+  }
+  .aura-rose::before {
+    background: radial-gradient(
+      72% 62% at 50% 56%,
+      var(--aura-rose-core) 30%,
+      var(--aura-rose-glow) 62%,
+      var(--aura-rose-edge) 100%
+    );
+  }
+
+  /* A ball of coloured glass: light from above, a bright floor inside, a tinted shadow below. */
+  .orb {
+    display: block;
+    flex-shrink: 0;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: radial-gradient(
+        circle at 31% 24%,
+        rgba(255, 255, 255, 0.95),
+        rgba(255, 255, 255, 0) 17%
+      ), radial-gradient(70% 46% at 50% 99%, rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0)),
+      radial-gradient(circle at 44% 36%, var(--orb-glow), var(--orb-core) 78%);
+    box-shadow: inset 0 0 1.2em rgba(255, 255, 255, 0.45), 0 1.5em 2.2em -0.9em var(--orb-core);
+  }
+  .orb-green {
+    --orb-glow: var(--aura-green-glow);
+    --orb-core: var(--aura-green-core);
+  }
+  .orb-orange {
+    --orb-glow: var(--aura-orange-glow);
+    --orb-core: var(--aura-orange-core);
+  }
+  .orb-blue {
+    --orb-glow: var(--aura-blue-glow);
+    --orb-core: var(--aura-blue-core);
+  }
+
+  /* A placeholder with a light that passes over it. */
+  .shimmer {
+    position: relative;
+    overflow: hidden;
+    background-color: color-mix(in srgb, var(--foreground) 9%, transparent);
+  }
+  .shimmer::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(100deg, transparent 25%, var(--glass-line) 50%, transparent 75%);
+    opacity: 0.75;
+    animation: shimmer 1.8s ease-in-out infinite;
+  }
+
+  /* The words next to the logo while it reads. */
+  .text-shimmer {
+    background: linear-gradient(100deg, var(--faint) 30%, var(--foreground) 50%, var(--faint) 70%) 0
+      0 / 200% 100%;
+    background-clip: text;
+    color: transparent;
+    animation: text-shimmer 2.2s linear infinite;
+  }
+
+  /* The logo. Its lime line blinks now and then; while Cortex works, it reads line after line. */
+  .logo-line {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: blink 9s ease-in-out infinite;
+  }
+  .logo-thinking .logo-line {
+    animation: logo-read 3.2s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+  }
+  .logo-thinking path {
+    animation: logo-wake 3.2s ease-in-out infinite;
+  }
+  .logo-thinking path:nth-of-type(2) {
+    animation-delay: 0.35s;
+  }
+  .logo-thinking path:nth-of-type(3) {
+    animation-delay: 0.7s;
+  }
+  .logo-thinking path:nth-of-type(4) {
+    animation-delay: 1.05s;
+  }
+  .logo-thinking path:nth-of-type(5) {
+    animation-delay: 1.4s;
+  }
+
+  /* Dots that light up one after another: each carries its place in `--i`. */
+  .twinkle {
+    animation: twinkle 3.6s ease-in-out infinite;
+    animation-delay: calc(var(--i, 0) * 0.45s);
+  }
+
+  /* Cards of the website come up as you scroll to them. Browsers that cannot do it show them. */
+  @media (prefers-reduced-motion: no-preference) {
+    @supports (animation-timeline: view()) {
+      .reveal {
+        animation: rise-in linear both;
+        animation-timeline: view();
+        animation-range: entry 0% entry 45%;
+      }
+    }
+  }
+}

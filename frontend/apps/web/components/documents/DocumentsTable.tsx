@@ -23,7 +23,7 @@ export function DocumentsTable({ documents }: { documents: Document[] }): ReactN
     // The rows reach a little past the text, so that their hover colour has an edge around it.
     <div className="@container -mx-3">
       <Table className="block table-fixed @3xl:table">
-        <TableHeader className="hidden border-t-0 @3xl:table-header-group">
+        <TableHeader className="hidden @3xl:table-header-group">
           <TableRow>
             <TableHead className="pl-3">Name</TableHead>
             <TableHead className="w-52">Status</TableHead>
@@ -62,7 +62,10 @@ export function DocumentsTable({ documents }: { documents: Document[] }): ReactN
 /** The shape of the table while the list loads. */
 export function DocumentsTableSkeleton(): ReactNode {
   return (
-    <output className="block divide-y divide-divider border-t border-foreground" aria-live="polite">
+    <output
+      className="glass block divide-y divide-foreground/[0.07] rounded-2xl px-4 py-2 sm:px-6"
+      aria-live="polite"
+    >
       <span className="sr-only">Loading documents…</span>
       {["w-64", "w-48", "w-72", "w-56", "w-40", "w-60"].map((width) => (
         <div key={width} className="flex h-[3.25rem] items-center justify-between gap-6">

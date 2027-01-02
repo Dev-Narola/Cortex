@@ -147,10 +147,10 @@ export function ConversationHistory({
     <aside
       aria-label="Conversation history"
       data-conversation-history
-      className={cn("flex h-full min-h-0 flex-col border-r border-border bg-background", className)}
+      className={cn("flex h-full min-h-0 flex-col", className)}
     >
-      <div className="flex items-center justify-between gap-2 py-3 pr-3 pl-4">
-        <h2 className="text-sm font-semibold">Conversations</h2>
+      <div className="flex items-center justify-between gap-2 py-4 pr-4 pl-5">
+        <h2 className="text-lg font-medium tracking-[-0.02em]">Conversations</h2>
         <Button variant="outline" size="sm" onClick={startConversation}>
           <Icon name="Plus" tone="current" />
           New

@@ -55,6 +55,20 @@ function contrast(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05)
 }
 
+/** The colour that you see when a token such as `--glass: rgba(…)` lies over `below`. */
+function over(name: string, below: string, theme: string): string {
+  const parts = theme.match(new RegExp(`--${name}:\\s*rgba\\((.+?)\\)`))?.[1]?.split(",")
+  if (!parts) throw new Error(`no transparent colour --${name}`)
+  const alpha = Number(parts[3])
+  return [1, 3, 5].reduce((hex, at, i) => {
+    const under = Number.parseInt(below.slice(at, at + 2), 16)
+    const mixed = Math.round(Number(parts[i]) * alpha + under * (1 - alpha))
+    return hex + mixed.toString(16).padStart(2, "0")
+  }, "#")
+}
+
+const AURORA = ["aurora-1", "aurora-2", "aurora-3", "aurora-4"]
+
 describe.each([
   ["light", light],
   ["dark", dark],
@@ -85,11 +99,36 @@ describe.each([
     expect(contrast(token(text, theme), token(surface, theme))).toBeGreaterThanOrEqual(4.5)
   })
 
+  it.each(["foreground", "muted-foreground", "faint", "brand-ink", "error"])(
+    "%s is at least 4.5 on the moving light, and on glass above it",
+    (text) => {
+      for (const spot of AURORA.map((name) => token(name, theme))) {
+        const glass = over("glass", spot, theme)
+        for (const surface of [spot, glass, over("glass-strong", glass, theme)])
+          expect(contrast(token(text, theme), surface)).toBeGreaterThanOrEqual(4.5)
+      }
+    },
+  )
+
   it("the edge of a field and the focus ring are at least 3", () => {
     for (const line of ["input", "ring"]) {
       expect(contrast(token(line, theme), token("background", theme))).toBeGreaterThanOrEqual(3)
     }
   })
+})
+
+describe("gradient cards", () => {
+  it.each(["green", "orange", "rose"])(
+    "%s: ink on the light parts, large white in the middle",
+    (t) => {
+      const on = (text: string, part: string) =>
+        contrast(token(`aura-${text}`, light), token(`aura-${t}-${part}`, light))
+      expect(on("ink", "edge")).toBeGreaterThanOrEqual(4.5)
+      expect(on("ink", "glow")).toBeGreaterThanOrEqual(4.5)
+      // 3:1 is enough for the large numbers and drawings only; small words get a light ground.
+      expect(on("paper", "core")).toBeGreaterThanOrEqual(3)
+    },
+  )
 })
 
 describe("components", () => {
@@ -100,7 +139,7 @@ describe("components", () => {
 
   it("use no colour outside the tokens", () => {
     const palette =
-      "slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|ember|volt|ink|cloud|mist|spark|glass"
+      "slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|ember|volt|ink|cloud|mist|spark"
     expect(
       uses(
         new RegExp(`\\b(bg|text|border|ring|fill|stroke|from|via|to|shadow)-(${palette})(-|\\b)`),
@@ -108,8 +147,9 @@ describe("components", () => {
     ).toEqual([])
   })
 
-  it("use no gradient, glow or glass", () => {
-    expect(uses(/bg-gradient|bg-clip-text|backdrop-blur|\bblur-(\d?xl|lg|\[)/)).toEqual([])
+  it("take gradients, glow and glass from effects.css, not from classes of their own", () => {
+    // `backdrop-blur-sm` is the page behind an open dialog.
+    expect(uses(/bg-gradient|bg-clip-text|backdrop-blur-(?!sm\b)|\bblur-(\d?xl|lg|\[)/)).toEqual([])
   })
 
   it("use no text smaller than 12 px, except in a source mark", () => {

@@ -51,14 +51,12 @@ export function ConversationView({ conversationId }: ConversationViewProps): Rea
   // A failed refetch must not take the messages and the draft off the screen.
   if (isLoadingError) {
     return (
-      <div className="px-4 pt-8 sm:px-8">
-        <ChatErrorState
-          onRetry={() => {
-            void refetch()
-          }}
-          message={toFrontendError(error).message}
-        />
-      </div>
+      <ChatErrorState
+        onRetry={() => {
+          void refetch()
+        }}
+        message={toFrontendError(error).message}
+      />
     )
   }
 

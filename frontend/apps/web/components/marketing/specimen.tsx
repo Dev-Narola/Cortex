@@ -19,16 +19,19 @@ export function Specimen() {
     <section
       id="example"
       aria-label="Example answer"
-      className="scroll-mt-6 border-t border-foreground pt-3"
+      className="glass flex flex-col rounded-2xl p-5 sm:p-8"
     >
       <p className="text-xs text-faint">Example. The text is prepared, nothing is sent.</p>
 
-      <p className="mt-4 rounded-md bg-background-2 px-4 py-3 text-base font-medium">
+      <p className="mt-5 self-end rounded-[1.5rem] rounded-br-md bg-primary px-5 py-3 text-lg leading-snug tracking-[-0.01em] text-primary-foreground">
         {example.question}
       </p>
 
-      <div className="mt-6 grid gap-x-10 gap-y-6 xl:grid-cols-[minmax(0,1fr)_18rem] xl:grid-rows-[auto_1fr]">
-        <p aria-live="polite" className="text-base leading-7">
+      <div className="mt-6 grid gap-x-12 gap-y-8 lg:grid-cols-[minmax(0,1fr)_24rem] lg:grid-rows-[1fr_auto]">
+        <p
+          aria-live="polite"
+          className="text-lg leading-8 sm:text-2xl sm:leading-10 sm:tracking-[-0.02em]"
+        >
           {example.statements.map((s, i) => {
             const n = i + 1
             return (
@@ -51,10 +54,10 @@ export function Specimen() {
           })}
         </p>
 
-        {/* Below xl the passages share one cell, so the page does not jump when another one shows. */}
+        {/* Below lg the passages share one cell, so the page does not jump when another one shows. */}
         <ol
           aria-label="Sources"
-          className="grid xl:col-start-2 xl:row-span-2 xl:row-start-1 xl:flex xl:flex-col xl:gap-5"
+          className="grid lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:flex lg:flex-col lg:gap-3"
         >
           {example.statements.map((s, i) => (
             <Source
@@ -68,11 +71,11 @@ export function Specimen() {
           ))}
         </ol>
 
-        <div className="border-t border-border pt-3">
+        <div>
           <p id={`${id}-more`} className="text-xs text-faint">
             Pick a question
           </p>
-          <ul aria-labelledby={`${id}-more`} className="mt-1 divide-y divide-divider">
+          <ul aria-labelledby={`${id}-more`} className="mt-3 flex flex-wrap gap-2">
             {EXAMPLES.map((e) => (
               <li key={e.question}>
                 <button
@@ -82,7 +85,7 @@ export function Specimen() {
                     setExample(e)
                     setChosen(1)
                   }}
-                  className="flex min-h-11 w-full cursor-pointer items-center px-2 text-left text-sm text-brand-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-brand-soft aria-pressed:font-medium aria-pressed:text-foreground aria-pressed:no-underline"
+                  className="flex min-h-11 cursor-pointer items-center rounded-full bg-glass-strong px-4 py-2 text-left text-sm transition-colors hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background aria-pressed:bg-primary aria-pressed:text-primary-foreground"
                 >
                   {e.question}
                 </button>
@@ -113,8 +116,8 @@ function Source({
     <li
       id={id}
       className={cn(
-        "col-start-1 row-start-1 border-t border-border pt-2.5 xl:visible",
-        !isOpen && "invisible",
+        "col-start-1 row-start-1 rounded-xl p-4 transition-colors lg:visible",
+        isOpen ? "bg-card shadow-soft" : "invisible bg-glass",
       )}
     >
       <p className="flex items-start gap-2 text-[0.8125rem] leading-5">

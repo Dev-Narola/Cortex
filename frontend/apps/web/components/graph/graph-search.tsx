@@ -14,7 +14,7 @@ export function GraphSearch({ value, onQuery }: GraphSearchProps) {
     <search
       aria-label="Search the knowledge graph"
       data-testid="graph-search"
-      className="flex h-10 items-center gap-2 rounded-md border border-input bg-background pl-3 text-sm focus-within:border-ring focus-within:ring-1 focus-within:ring-ring hover:border-foreground/50 [@media(pointer:coarse)]:h-11"
+      className="flex h-10 items-center gap-2 rounded-full border border-input bg-card pl-4 text-sm focus-within:border-ring focus-within:ring-1 focus-within:ring-ring hover:border-foreground/50 [@media(pointer:coarse)]:h-11"
     >
       <Icon name="Search" size="sm" tone="muted" />
       <input
@@ -37,7 +37,7 @@ export function GraphSearch({ value, onQuery }: GraphSearchProps) {
           type="button"
           onClick={() => onQuery("")}
           aria-label="Clear search"
-          className="flex h-full w-10 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          className="flex h-full w-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
           <Icon name="X" size="sm" tone="current" />
         </button>

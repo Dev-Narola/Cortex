@@ -1,4 +1,4 @@
-/** The few movements of the app. All of them stop for people who ask for less motion. */
+/** The movements of the app. All of them stop for people who ask for less motion. */
 
 @keyframes fade-in {
   from {
@@ -8,17 +8,23 @@
 @keyframes rise-in {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(14px);
+  }
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
   }
 }
 @keyframes slide-in-right {
   from {
-    transform: translateX(100%);
+    transform: translateX(110%);
   }
 }
 @keyframes slide-in-left {
   from {
-    transform: translateX(-100%);
+    transform: translateX(-110%);
   }
 }
 @keyframes caret {
@@ -26,13 +32,133 @@
     opacity: 0;
   }
 }
+@keyframes float {
+  50% {
+    transform: translateY(-10px);
+  }
+}
+@keyframes breathe {
+  50% {
+    transform: scale(1.07);
+  }
+}
+@keyframes ripple {
+  from {
+    opacity: 0.9;
+    transform: scale(0.35);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1);
+  }
+}
+@keyframes drift {
+  to {
+    transform: translate3d(var(--x), var(--y), 0) scale(1.15);
+  }
+}
+@keyframes aura-drift {
+  from {
+    transform: translate3d(-3%, 2%, 0);
+  }
+  to {
+    transform: translate3d(4%, -3%, 0) scale(1.07);
+  }
+}
+@keyframes shimmer {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+@keyframes text-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+@keyframes blink {
+  0%,
+  96%,
+  100% {
+    transform: scaleY(1);
+  }
+  98% {
+    transform: scaleY(0.12);
+  }
+}
+@keyframes logo-read {
+  0%,
+  6% {
+    transform: translateY(0);
+  }
+  18%,
+  24% {
+    transform: translateY(-13.4px);
+  }
+  34%,
+  40% {
+    transform: translateY(-6.7px);
+  }
+  50%,
+  56% {
+    transform: translateY(6.7px);
+  }
+  66%,
+  72% {
+    transform: translateY(13.4px);
+  }
+  86%,
+  100% {
+    transform: translateY(0);
+  }
+}
+@keyframes logo-wake {
+  0%,
+  60%,
+  100% {
+    opacity: 1;
+  }
+  30% {
+    opacity: 0.45;
+  }
+}
+@keyframes twinkle {
+  0%,
+  55%,
+  100% {
+    opacity: 0.18;
+  }
+  25% {
+    opacity: 1;
+  }
+}
 
 @theme {
-  --animate-fade-in: fade-in 160ms ease-out both;
-  --animate-rise-in: rise-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  --animate-slide-in-right: slide-in-right 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  --animate-slide-in-left: slide-in-left 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  --animate-caret: caret 1s steps(1) infinite;
+  /* `backwards`, not `both`: an animation that stays on after its end cuts the blur of the glass
+     inside it off from the page behind. */
+  --animate-fade-in: fade-in 180ms ease-out backwards;
+  --animate-rise-in: rise-in 520ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  --animate-pop-in: pop-in 200ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  --animate-slide-in-right: slide-in-right 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  --animate-slide-in-left: slide-in-left 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  --animate-float: float 7s ease-in-out infinite;
+  --animate-breathe: breathe 5s ease-in-out infinite;
+  --animate-ripple: ripple 3.6s ease-out infinite;
+}
+
+/* An open dialog blurs the page. What moves without end stands still meanwhile, or the browser
+   would work out that blur again for every frame. Not in a layer, so it wins over `animate-*`. */
+body[data-scroll-locked] .aurora > span,
+body[data-scroll-locked] #main .aura::before,
+body[data-scroll-locked]
+  #main
+  :is(.animate-float, .animate-breathe, .animate-ripple, .animate-pulse, .animate-ping, .twinkle) {
+  animation-play-state: paused;
 }
 
 @media (prefers-reduced-motion: reduce) {

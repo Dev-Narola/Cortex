@@ -48,7 +48,7 @@ export function DocumentsView() {
   const openUpload = canUpload ? () => setUploadOpen(true) : undefined
 
   return (
-    <div className="flex flex-col gap-6 px-4 py-6 sm:px-6 sm:py-8">
+    <div className="mx-auto flex max-w-7xl flex-col gap-6">
       <PageHeader
         title="Documents"
         description="Cortex answers from the documents in this list, as soon as they are indexed."
@@ -74,7 +74,7 @@ export function DocumentsView() {
       ) : items.length === 0 ? (
         <DocumentsEmptyState onUpload={openUpload} />
       ) : (
-        <div>
+        <div className="glass rounded-2xl p-4 sm:p-6">
           <DocumentToolbar
             query={query}
             onQueryChange={setQuery}
@@ -90,7 +90,7 @@ export function DocumentsView() {
             onSortChange={setSort}
           />
           {visible.length === 0 ? (
-            <div className="flex flex-col items-start gap-3 py-8">
+            <div className="flex flex-col items-start gap-3 pt-8 pb-4">
               <p className="text-sm text-muted-foreground">No documents match these filters.</p>
               <Button
                 variant="outline"
@@ -107,7 +107,7 @@ export function DocumentsView() {
             <DocumentsTable documents={visible} />
           )}
           {data.total > items.length ? (
-            <p className="border-t border-border pt-3 text-xs text-muted-foreground">
+            <p className="pt-4 text-xs text-muted-foreground">
               These are the {items.length} newest of {data.total} documents. Search and filters
               apply to them only.
             </p>

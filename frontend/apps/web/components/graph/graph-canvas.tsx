@@ -48,7 +48,7 @@ export function GraphCanvas({
   const reducedMotion = usePrefersReducedMotion()
   const colorOf = useTokenValues()
 
-  const sphere = useMemo(() => new SphereGeometry(1, 24, 16), [])
+  const sphere = useMemo(() => new SphereGeometry(1, 32, 24), [])
 
   const nodeById = useMemo(() => new Map(data.nodes.map((n) => [n.id, n])), [data.nodes])
   const states = useMemo(
@@ -62,7 +62,7 @@ export function GraphCanvas({
 
   return (
     <Canvas
-      // Plain colours: no lights, no tone mapping. Draws only when something changes.
+      // No tone mapping, so the balls keep the colours of the legend. Draws only on a change.
       flat
       frameloop="demand"
       camera={{ position: [0, 0, 9], fov: 50, near: 0.1, far: 100 }}
@@ -70,6 +70,8 @@ export function GraphCanvas({
       raycaster={{ params: { Line2: { threshold: 8 } } as never }}
       onCreated={({ gl }) => gl.setClearColor(0, 0)}
     >
+      <ambientLight intensity={2.3} />
+      <directionalLight position={[-5, 7, 9]} intensity={2.1} />
       <FitCamera extent={extent} />
       {data.edges.map((edge) => {
         const start = nodeById.get(edge.source)?.position

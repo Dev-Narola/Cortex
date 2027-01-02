@@ -16,7 +16,7 @@ const TabsList = forwardRef<
   <TabsPrimitive.List
     ref={ref}
     className={cn(
-      "flex items-center gap-5 overflow-x-auto overflow-y-hidden border-b border-border text-muted-foreground",
+      "flex w-fit max-w-full items-center gap-1 overflow-x-auto overflow-y-hidden rounded-full bg-muted p-1 text-muted-foreground",
       className,
     )}
     {...props}
@@ -31,10 +31,10 @@ const TabsTrigger = forwardRef<
   <TabsPrimitive.Trigger
     ref={ref}
     className={cn(
-      "-mb-px cursor-pointer whitespace-nowrap border-b-2 border-transparent py-2 text-sm font-medium transition-colors hover:text-foreground",
+      "cursor-pointer whitespace-nowrap rounded-full px-4 py-1.5 text-sm font-medium transition-colors duration-base hover:text-foreground [@media(pointer:coarse)]:min-h-11",
       "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
       "disabled:pointer-events-none disabled:opacity-50",
-      "data-[state=active]:border-primary data-[state=active]:text-foreground",
+      "data-[state=active]:bg-primary data-[state=active]:text-primary-foreground",
       className,
     )}
     {...props}

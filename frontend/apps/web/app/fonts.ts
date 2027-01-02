@@ -1,13 +1,13 @@
 /**
- * One type family in three voices: sans for Cortex itself, serif for words quoted from a
- * document, mono for ids, keys and code. Served from our own domain by `next/font`.
+ * Three voices: sans for Cortex itself, serif for words quoted from a document, mono for ids,
+ * keys and code. Served from our own domain by `next/font`.
  */
 
-import { IBM_Plex_Mono, IBM_Plex_Sans, IBM_Plex_Serif } from "next/font/google"
+import { Geist, IBM_Plex_Mono, IBM_Plex_Serif } from "next/font/google"
 
-export const sansFont = IBM_Plex_Sans({
+export const sansFont = Geist({
   subsets: ["latin", "latin-ext"],
-  variable: "--font-plex-sans",
+  variable: "--font-geist",
   display: "swap",
 })
 

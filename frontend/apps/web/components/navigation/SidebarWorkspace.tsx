@@ -33,7 +33,7 @@ export function SidebarWorkspace({ collapsed = false, onNavigate }: SidebarWorks
 
   if (collapsed) {
     return (
-      <div className="flex h-14 items-center justify-center">
+      <div className="flex h-16 items-center justify-center">
         <TooltipRoot content={name} side="right">
           {home}
         </TooltipRoot>
@@ -42,9 +42,9 @@ export function SidebarWorkspace({ collapsed = false, onNavigate }: SidebarWorks
   }
 
   return (
-    <div className="px-4 pb-1">
-      <div className="flex h-14 items-center">{home}</div>
-      <p className="truncate text-sm font-semibold text-foreground" title={name}>
+    <div className="px-5 pb-1">
+      <div className="flex h-16 items-center">{home}</div>
+      <p className="truncate text-sm font-medium text-foreground" title={name}>
         {name}
       </p>
       {current?.plan ? (

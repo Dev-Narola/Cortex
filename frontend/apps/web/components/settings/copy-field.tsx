@@ -26,7 +26,7 @@ export function CopyField({
 
   return (
     <fieldset aria-label={label} className="min-w-0">
-      <div className="flex items-start gap-3 rounded-md border border-border bg-background-2 py-1.5 pl-3 pr-1.5">
+      <div className="flex items-start gap-3 rounded-xl border border-border bg-background-2 py-1.5 pl-4 pr-1.5">
         <code
           ref={text}
           data-testid={testId}

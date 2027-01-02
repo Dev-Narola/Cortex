@@ -54,7 +54,7 @@ export function TeamPanel() {
   const [inviteOpen, setInviteOpen] = useState(false)
 
   return (
-    <div data-testid="team-panel" className="space-y-8">
+    <div data-testid="team-panel" className="space-y-6">
       <PageHeader
         title="Team"
         description="Everyone here sees the same documents. Conversations stay private to each person."
@@ -67,8 +67,8 @@ export function TeamPanel() {
         }
       />
 
-      <div className="grid gap-x-12 gap-y-10 xl:grid-cols-[minmax(0,1fr)_16rem]">
-        <div className="@container min-w-0">
+      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_16rem]">
+        <div className="@container min-w-0 space-y-5">
           {!mayManage ? (
             <EmptyState
               icon="Lock"
@@ -82,7 +82,11 @@ export function TeamPanel() {
             <RowsSkeleton what="the team" data-testid="team-panel-skeleton" />
           ) : (
             <>
-              {data.length > 0 ? <MemberTable members={data} /> : null}
+              {data.length > 0 ? (
+                <div className="glass rounded-2xl px-5 py-3 sm:px-6">
+                  <MemberTable members={data} />
+                </div>
+              ) : null}
               {data.length <= 1 ? (
                 <EmptyState
                   icon="Users"

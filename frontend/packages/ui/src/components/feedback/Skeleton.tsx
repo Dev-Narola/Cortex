@@ -5,10 +5,10 @@ import { type HTMLAttributes, forwardRef } from "react"
 import { cn } from "../../utils/cn"
 
 const SKELETON_VARIANTS = {
-  text: "h-3 w-full rounded",
+  text: "h-3 w-full rounded-full",
   circle: "rounded-full",
   rect: "rounded-md",
-  block: "h-24 w-full rounded-md",
+  block: "h-24 w-full rounded-xl",
 } as const
 
 export type SkeletonVariant = keyof typeof SKELETON_VARIANTS
@@ -25,7 +25,7 @@ const Skeleton = forwardRef<HTMLDivElement, SkeletonProps>(
     <div
       ref={ref}
       aria-hidden="true"
-      className={cn("animate-pulse bg-secondary", SKELETON_VARIANTS[variant], size, className)}
+      className={cn("shimmer", SKELETON_VARIANTS[variant], size, className)}
       style={style}
       {...props}
     />

@@ -13,7 +13,7 @@ import { UsageSummary } from "./usage-summary"
 export function UsagePanel() {
   const role = useCurrentUserRole()
   return (
-    <div data-testid="usage-panel" className="space-y-10">
+    <div data-testid="usage-panel" className="space-y-5">
       <PageHeader
         title="Usage"
         description="Cortex counts every call to a model. The cost is an estimate: a model without a known price counts as zero."

@@ -82,14 +82,25 @@ describe("DashboardView", () => {
     render(<DashboardView />)
     const facts = within(screen.getByRole("complementary", { name: "Workspace facts" }))
     expect(facts.getByText("9")).toBeInTheDocument()
-    expect(facts.getByText("of 12 can be searched")).toBeInTheDocument()
+    expect(facts.getByText("of 12 documents")).toBeInTheDocument()
     expect(facts.getByText("2")).toBeInTheDocument() // in progress: 12 - 9 - 1 failed
     expect(facts.getByRole("link", { name: "1" })).toHaveAttribute("href", "/app/documents")
     expect(facts.getByText("1.5K")).toBeInTheDocument()
     expect(facts.getByText("$0.42")).toBeInTheDocument()
-    expect(facts.getByText("Ready, answers in 42 ms")).toBeInTheDocument()
+    expect(screen.getByText("Ready, answers in 42 ms")).toBeInTheDocument()
     expect(screen.getByText("Platform guide.md")).toBeInTheDocument()
     expect(screen.getByText("How does hybrid search work?")).toBeInTheDocument()
+  })
+
+  it("marks today in UTC, like the month that the numbers are for", () => {
+    vi.stubEnv("TZ", "Asia/Kolkata") // already the first of February there
+    vi.useFakeTimers({ now: new Date("2027-01-31T20:30:00Z"), toFake: ["Date"] })
+    seed("owner")
+    const { container } = render(<DashboardView />)
+    vi.useRealTimers()
+    vi.unstubAllEnvs()
+    // Day 31 of the scale, four units for each day.
+    expect(container.querySelector("path.animate-pulse")).toHaveAttribute("d", "M122 1V20")
   })
 
   it("marks a failed source as unavailable instead of showing zero", () => {

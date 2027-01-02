@@ -32,7 +32,7 @@ export function GlobalSearch(): ReactNode {
       type="button"
       onClick={open}
       aria-keyshortcuts="Control+K Meta+K"
-      className="inline-flex h-9 w-full min-w-0 max-w-md cursor-pointer items-center gap-2 rounded-md border border-border bg-background-2 px-3 text-left text-sm text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="glass inline-flex h-10 w-full min-w-0 max-w-md cursor-pointer items-center gap-2.5 rounded-full px-4 text-left text-sm text-muted-foreground transition-colors hover:bg-glass-strong hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       <Icon name="Search" size="sm" tone="current" />
       <span className="flex-1 truncate">Search your documents</span>

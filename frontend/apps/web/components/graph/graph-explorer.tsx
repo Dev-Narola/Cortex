@@ -8,7 +8,7 @@
 import dynamic from "next/dynamic"
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react"
 
-import { EmptyState, ErrorState, Spinner, cn } from "@cortex/ui"
+import { EmptyState, ErrorState, Thinking, cn } from "@cortex/ui"
 
 import {
   useKGEntity,
@@ -36,12 +36,7 @@ const GraphCanvas = dynamic(() => import("./graph-canvas").then((m) => m.GraphCa
 const OVERVIEW_LIMIT = 150
 
 function GraphLoadingNote() {
-  return (
-    <output className="flex h-full items-center justify-center gap-3 text-sm text-muted-foreground">
-      <Spinner size="sm" />
-      Loading the graph…
-    </output>
-  )
+  return <Thinking className="h-full justify-center">Loading the graph…</Thinking>
 }
 
 export function GraphExplorer() {
@@ -119,12 +114,13 @@ export function GraphExplorer() {
       aria-label="Knowledge graph explorer"
       data-testid="graph-explorer"
       data-capability={capability}
-      className="flex h-full min-h-[28rem] flex-col outline-none lg:flex-row"
+      className="flex h-full min-h-[28rem] flex-col gap-2 outline-none lg:flex-row"
     >
       <h1 className="sr-only">Knowledge graph</h1>
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="glass flex min-h-0 min-w-0 flex-1 flex-col rounded-2xl">
         <div className="relative min-h-0 flex-1">
-          <div className="absolute inset-0">
+          {/* Cuts the picture at the corners, but not the list of results, which may be longer. */}
+          <div className="absolute inset-0 overflow-hidden rounded-2xl">
             {graph ? (
               capability === "3d" ? (
                 <GraphCanvas data={graph} {...canvasProps} />
@@ -165,7 +161,7 @@ export function GraphExplorer() {
         {graph ? (
           <div
             className={cn(
-              "flex flex-wrap items-center justify-between gap-x-8 gap-y-1.5 border-t border-divider px-4 py-2.5 text-xs text-muted-foreground sm:px-6",
+              "flex flex-wrap items-center justify-between gap-x-8 gap-y-1.5 border-t border-foreground/[0.07] px-4 py-2.5 text-xs text-muted-foreground sm:px-6",
               // On a small screen the selected entity needs the room.
               selectedId && "hidden lg:flex",
             )}

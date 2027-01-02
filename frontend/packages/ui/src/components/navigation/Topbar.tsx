@@ -17,10 +17,7 @@ const Topbar = forwardRef<HTMLElement, TopbarProps>(
   ({ className, start, center, end, children, ...props }, ref) => (
     <header
       ref={ref}
-      className={cn(
-        "sticky top-0 z-30 flex h-14 w-full items-center gap-2 border-b border-border bg-background px-4",
-        className,
-      )}
+      className={cn("sticky top-0 z-30 flex h-16 w-full items-center gap-2 px-4", className)}
       {...props}
     >
       {start ? <div className="flex items-center gap-2">{start}</div> : null}

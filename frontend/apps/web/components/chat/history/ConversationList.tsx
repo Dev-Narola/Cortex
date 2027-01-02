@@ -41,7 +41,7 @@ export function ConversationList({
         aria-busy="true"
         aria-label="Loading conversations"
         data-conversation-list="loading"
-        className="flex flex-col gap-4 px-4 py-3"
+        className="flex flex-col gap-4 px-5 py-3"
       >
         {Array.from({ length: SKELETON_ROWS }, (_, i) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: static, identical placeholders
@@ -53,7 +53,7 @@ export function ConversationList({
 
   if (error) {
     return (
-      <div role="alert" data-conversation-list="error" className="px-4 py-3 text-sm">
+      <div role="alert" data-conversation-list="error" className="px-5 py-3 text-sm">
         <p className="font-semibold">Couldn't load conversations</p>
         <p className="mt-0.5 mb-3 text-muted-foreground">
           {error.message || "Check your connection and try again."}
@@ -67,7 +67,7 @@ export function ConversationList({
 
   if (!conversations || conversations.length === 0) {
     return (
-      <output data-conversation-list="empty" className="block px-4 py-3 text-sm">
+      <output data-conversation-list="empty" className="block px-5 py-3 text-sm">
         <span className="block font-semibold">No conversations yet</span>
         <span className="mt-0.5 mb-3 block text-muted-foreground">
           Your questions and their answers are kept here.
@@ -80,7 +80,7 @@ export function ConversationList({
   }
 
   return (
-    <ul data-conversation-list="ready" className="flex flex-col gap-px px-1.5 pb-3">
+    <ul data-conversation-list="ready" className="flex flex-col gap-0.5 px-2.5 pb-3">
       {conversations.map((c) => {
         const rowProps = itemPropsById?.get(c.id)
         return (

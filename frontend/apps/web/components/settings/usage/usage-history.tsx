@@ -19,16 +19,26 @@ export function UsageHistory() {
       description={data?.length ? `The newest ${data.length} calls.` : undefined}
     >
       {isLoadingError ? (
-        <LoadError what="the history" error={error} onRetry={refetch} className="border-0 py-0" />
+        <LoadError
+          what="the history"
+          error={error}
+          onRetry={refetch}
+          className="bg-transparent p-0 shadow-none"
+        />
       ) : isLoading || !data ? (
-        <RowsSkeleton what="usage history" rows={6} data-testid="usage-history-skeleton" />
+        <RowsSkeleton
+          what="usage history"
+          rows={6}
+          className="bg-transparent p-0 shadow-none sm:px-0"
+          data-testid="usage-history-skeleton"
+        />
       ) : data.length === 0 ? (
         <p data-testid="usage-history-empty" className="text-sm text-muted-foreground">
           No calls yet. Each call to a model gets its own row here.
         </p>
       ) : (
         <Table data-testid="usage-history">
-          <TableHeader className="border-t-0">
+          <TableHeader>
             <TableRow>
               <TableHead className="hidden pl-0 sm:table-cell">Time</TableHead>
               <TableHead className="pl-0 sm:pl-4">Type</TableHead>

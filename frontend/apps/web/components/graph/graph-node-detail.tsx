@@ -57,14 +57,14 @@ export function GraphNodeDetail({
     <aside
       aria-label="Selected entity"
       data-testid="graph-node-detail"
-      className="max-h-[55%] shrink-0 overflow-y-auto border-t border-foreground bg-background px-4 py-4 sm:px-6 lg:max-h-none lg:w-80 lg:border-l lg:border-t-0 lg:border-border"
+      className="glass max-h-[55%] shrink-0 animate-rise-in overflow-y-auto rounded-2xl p-5 lg:max-h-none lg:w-80"
     >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
           {entity ? (
             <>
               <h2
-                className="break-words text-lg font-semibold leading-snug"
+                className="break-words text-xl font-medium leading-snug tracking-[-0.02em]"
                 data-testid="graph-node-detail-name"
               >
                 {entity.name}
@@ -111,7 +111,7 @@ export function GraphNodeDetail({
       ) : null}
 
       {entity ? (
-        <div className="mt-6 border-t border-foreground pt-3 text-sm">
+        <div className="mt-6 border-t border-foreground/10 pt-4 text-sm">
           <h3 className="text-[0.9375rem] font-semibold">Relations</h3>
           {relationsError ? (
             <div role="alert" className="mt-2 flex items-center justify-between gap-3">
@@ -130,7 +130,7 @@ export function GraphNodeDetail({
           ) : relations.length === 0 ? (
             <p className="mt-2 text-muted-foreground">It is not connected to another entity.</p>
           ) : (
-            <ul className="mt-1 divide-y divide-divider">
+            <ul className="mt-1 divide-y divide-foreground/[0.07]">
               {relations.map((relation) => (
                 <Relation
                   key={relation.id}

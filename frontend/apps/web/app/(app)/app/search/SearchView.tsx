@@ -6,7 +6,16 @@ import { useQuery } from "@tanstack/react-query"
 import { useRouter } from "next/navigation"
 import { type FormEvent, useState } from "react"
 
-import { Button, EmptyState, ErrorState, Input, PageHeader, Skeleton, SourceMark } from "@cortex/ui"
+import {
+  Button,
+  EmptyState,
+  ErrorState,
+  Input,
+  PageHeader,
+  Skeleton,
+  SourceMark,
+  Thinking,
+} from "@cortex/ui"
 
 import { useDocumentSelectionStore } from "@/components/documents/DocumentSelectionStore"
 import { highlight } from "@/components/search/highlight"
@@ -38,7 +47,7 @@ export function SearchView({ initialQuery }: { initialQuery: string }) {
   const results = search.data?.results ?? []
 
   return (
-    <div className="flex max-w-5xl flex-col gap-8">
+    <div className="mx-auto flex max-w-5xl flex-col gap-8">
       <PageHeader
         title="Search"
         description="Finds passages by their words and by their meaning, in every document that is ready."
@@ -70,11 +79,12 @@ export function SearchView({ initialQuery }: { initialQuery: string }) {
 
       <section aria-label="Results" aria-busy={search.isFetching}>
         {!query ? null : search.isLoading ? (
-          <output className="block space-y-8" aria-label="Searching">
+          <div className="space-y-5">
+            <Thinking>Reading your documents…</Thinking>
             {[0, 1, 2].map((i) => (
-              <Skeleton key={i} size="h-24 w-full max-w-[42rem]" />
+              <Skeleton key={i} size="h-28 w-full rounded-2xl" />
             ))}
-          </output>
+          </div>
         ) : search.isError ? (
           <ErrorState
             title="Search failed"
@@ -93,11 +103,11 @@ export function SearchView({ initialQuery }: { initialQuery: string }) {
             <p className="mb-3 text-sm text-muted-foreground" aria-live="polite">
               {results.length} {results.length === 1 ? "passage" : "passages"} for “{query}”
             </p>
-            <ol className="divide-y divide-border border-t border-foreground">
+            <ol className="flex flex-col gap-3">
               {results.map((r, i) => (
                 <li
                   key={r.chunk_id}
-                  className="grid grid-cols-1 gap-x-10 gap-y-3 py-5 lg:grid-cols-[minmax(0,42rem)_minmax(0,14rem)]"
+                  className="glass grid animate-rise-in grid-cols-1 gap-x-10 gap-y-3 rounded-2xl p-5 sm:p-6 lg:grid-cols-[minmax(0,42rem)_minmax(0,14rem)]"
                 >
                   <blockquote className="line-clamp-6 break-words font-serif leading-relaxed">
                     {highlight(r.content, query)}

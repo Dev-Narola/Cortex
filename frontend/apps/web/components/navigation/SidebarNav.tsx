@@ -79,7 +79,7 @@ export function SidebarNav({ collapsed = false, onNavigate }: SidebarNavProps): 
   return (
     <nav
       aria-label="App sections"
-      className={cn("flex flex-col gap-5", collapsed ? "px-2" : "px-2.5")}
+      className={cn("flex flex-col gap-5", collapsed ? "px-2" : "px-3")}
     >
       {NAV_GROUPS.map((group) => {
         const items = group.items.filter(
@@ -89,11 +89,11 @@ export function SidebarNav({ collapsed = false, onNavigate }: SidebarNavProps): 
         return (
           <div key={group.label}>
             {collapsed ? (
-              <div className="mx-1 mb-2 h-px bg-border" aria-hidden />
+              <div className="mx-2 mb-2 h-px bg-foreground/10" aria-hidden />
             ) : (
-              <p className="mb-1 px-2.5 text-xs text-faint">{group.label}</p>
+              <p className="mb-1 px-3.5 text-xs text-faint">{group.label}</p>
             )}
-            <ul className="flex flex-col gap-px" aria-label={collapsed ? group.label : undefined}>
+            <ul className="flex flex-col gap-0.5" aria-label={collapsed ? group.label : undefined}>
               {items.map((item) => {
                 const active = isActive(pathname, item.href)
                 const link = (

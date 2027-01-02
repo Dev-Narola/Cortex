@@ -1,9 +1,9 @@
-import { Spinner } from "@cortex/ui"
+import { LogoMark } from "@cortex/ui"
 
 export default function AppLoading() {
   return (
-    <output className="flex min-h-[50vh] items-center justify-center" aria-live="polite">
-      <Spinner size="lg" />
+    <output aria-label="Loading" className="flex min-h-[50vh] items-center justify-center">
+      <LogoMark isThinking className="h-12" />
     </output>
   )
 }

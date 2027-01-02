@@ -1,4 +1,4 @@
-/** Section: a strong line, a title below it, then the content. Lines part the page, not boxes. */
+/** Section: a pane of glass with a title and its content. */
 
 import { type HTMLAttributes, type ReactNode, useId } from "react"
 
@@ -25,7 +25,7 @@ const Section = ({
   const generatedId = labelledBy ?? (title ? id : undefined)
   return (
     <section
-      className={cn("flex flex-col gap-4 border-t border-foreground pt-3", className)}
+      className={cn("glass flex min-w-0 flex-col gap-4 rounded-2xl p-5 sm:p-6", className)}
       aria-labelledby={generatedId}
       {...props}
     >
@@ -33,7 +33,10 @@ const Section = ({
         <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
           <div className="min-w-0 flex-1 space-y-1">
             {title ? (
-              <h2 id={generatedId} className="text-[0.9375rem] font-semibold text-foreground">
+              <h2
+                id={generatedId}
+                className="text-lg font-medium leading-tight tracking-[-0.02em] text-foreground"
+              >
                 {title}
               </h2>
             ) : null}

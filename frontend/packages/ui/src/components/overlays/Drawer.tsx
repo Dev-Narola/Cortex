@@ -15,13 +15,14 @@ const DrawerPortal = DialogPrimitive.Portal
 const DrawerClose = DialogPrimitive.Close
 
 const drawerContentVariants = cva(
-  "fixed z-50 flex flex-col gap-4 border-border-strong bg-popover text-popover-foreground shadow-xl",
+  "fixed z-50 flex flex-col gap-4 overflow-hidden bg-popover text-popover-foreground shadow-xl",
   {
     variants: {
       side: {
-        left: "inset-y-0 left-0 h-full w-[85vw] max-w-sm border-r data-[state=open]:animate-slide-in-left",
+        // Holds lists whose open entry is a pane of glass, which needs the grey of the page to show.
+        left: "inset-y-2 left-2 w-[85vw] max-w-sm rounded-2xl bg-background data-[state=open]:animate-slide-in-left",
         right:
-          "inset-y-0 right-0 h-full w-[85vw] max-w-sm border-l data-[state=open]:animate-slide-in-right",
+          "inset-y-2 right-2 w-[calc(100vw-1rem)] max-w-sm rounded-2xl data-[state=open]:animate-slide-in-right",
         top: "inset-x-0 top-0 max-h-[80dvh] w-full border-b",
         bottom: "inset-x-0 bottom-0 max-h-[80dvh] w-full border-t",
       },
@@ -47,7 +48,7 @@ const DrawerContent = forwardRef<ElementRef<typeof DialogPrimitive.Content>, Dra
     const focus = useReturnFocus(onOpenAutoFocus, onCloseAutoFocus)
     return (
       <DrawerPortal>
-        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/45 data-[state=open]:animate-fade-in" />
+        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/35 backdrop-blur-sm data-[state=open]:animate-fade-in" />
         <DialogPrimitive.Content
           ref={ref}
           className={cn(drawerContentVariants({ side }), widthClassName, className)}
@@ -73,7 +74,7 @@ const DrawerTitle = forwardRef<
 >(({ className, ...props }, ref) => (
   <DialogPrimitive.Title
     ref={ref}
-    className={cn("text-lg font-semibold leading-none tracking-tight", className)}
+    className={cn("text-xl font-medium leading-tight tracking-[-0.025em]", className)}
     {...props}
   />
 ))

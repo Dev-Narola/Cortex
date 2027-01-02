@@ -32,7 +32,7 @@ export function McpPanel() {
   const [createOpen, setCreateOpen] = useState(false)
 
   return (
-    <div data-testid="mcp-panel" className="space-y-8">
+    <div data-testid="mcp-panel" className="space-y-6">
       <PageHeader
         title="MCP"
         description="Connect an AI client, such as Claude, so that it can search this workspace and answer from its documents."
@@ -45,8 +45,8 @@ export function McpPanel() {
         }
       />
 
-      <div className="grid gap-x-12 gap-y-10 xl:grid-cols-[minmax(0,1fr)_16rem]">
-        <div className="min-w-0 space-y-10">
+      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_16rem]">
+        <div className="min-w-0 space-y-5">
           <Section title="Address">
             <CopyField label="Address" value={ADDRESS} data-testid="mcp-endpoint" />
           </Section>
@@ -68,10 +68,7 @@ export function McpPanel() {
             title="Tools"
             description="What a client can do. A key that you create here may use every tool."
           >
-            <ul
-              data-testid="mcp-tool-list"
-              className="divide-y divide-divider border-t border-divider"
-            >
+            <ul data-testid="mcp-tool-list" className="divide-y divide-foreground/[0.07]">
               {MCP_TOOLS.map((tool) => (
                 <li
                   key={tool.name}

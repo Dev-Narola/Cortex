@@ -3,7 +3,7 @@
 import Link from "next/link"
 import type { ReactNode } from "react"
 
-import { Logo, PageHeader, SourceMark } from "@cortex/ui"
+import { Aura, DotBrain, Logo, PageHeader, SourceMark } from "@cortex/ui"
 
 export interface AuthLayoutProps {
   title: string
@@ -15,8 +15,8 @@ export interface AuthLayoutProps {
 
 export function AuthLayout({ title, description, link, children }: AuthLayoutProps) {
   return (
-    <div className="grid min-h-dvh flex-1 lg:grid-cols-[34rem_minmax(0,1fr)]">
-      <div className="flex min-w-0 flex-col px-5 py-6 sm:px-10 lg:px-16 lg:py-8">
+    <div className="grid min-h-dvh flex-1 lg:grid-cols-2">
+      <div className="flex min-w-0 flex-col px-4 py-6 sm:px-10 lg:py-8">
         <Link
           href="/"
           aria-label="Cortex home"
@@ -24,11 +24,13 @@ export function AuthLayout({ title, description, link, children }: AuthLayoutPro
         >
           <Logo />
         </Link>
-        <main id="main" className="w-full max-w-[26rem] animate-rise-in pt-12 pb-12 sm:pt-[14vh]">
-          <PageHeader title={title} description={description} />
-          <div className="mt-8">{children}</div>
+        <main id="main" className="m-auto w-full max-w-[28rem] animate-rise-in py-10">
+          <div className="glass rounded-2xl p-6 sm:p-9">
+            <PageHeader title={title} description={description} />
+            <div className="mt-8">{children}</div>
+          </div>
           {link ? (
-            <p className="mt-8 border-t border-border pt-4 text-sm text-muted-foreground">
+            <p className="mt-6 text-center text-sm text-muted-foreground">
               {link.before}{" "}
               <Link
                 href={link.href as never}
@@ -40,39 +42,37 @@ export function AuthLayout({ title, description, link, children }: AuthLayoutPro
           ) : null}
         </main>
       </div>
-      <Specimen />
+      <Picture />
     </div>
   )
 }
 
 /** One answer with its source. The passage is a sentence of Docs/product.md. */
-function Specimen() {
+function Picture() {
   return (
-    <div
+    <Aura
+      tone="green"
       aria-hidden="true"
-      className="hidden items-center border-l border-border bg-background-2 px-12 lg:flex xl:px-20"
+      className="sticky top-3 m-3 hidden h-[calc(100dvh-1.5rem)] flex-col justify-between gap-6 p-8 lg:flex xl:p-12"
     >
-      <div className="max-w-[30rem]">
-        <p className="text-sm text-muted-foreground">
-          What happens when my documents don&apos;t have the answer?
-        </p>
-        <p className="mt-3 text-xl font-medium leading-snug">
+      <p className="max-w-[16ch] text-4xl leading-[1.05] tracking-[-0.045em] text-aura-ink xl:text-5xl">
+        What if my documents don&apos;t have the answer?
+      </p>
+      <DotBrain className="mx-auto min-h-0 w-full max-w-md flex-1 animate-float" />
+      <div className="rounded-xl bg-aura-paper/90 p-5 text-aura-ink">
+        <p className="text-lg font-medium tracking-[-0.02em]">
           Cortex says that it did not find one.{" "}
           <SourceMark n={1} className="relative -top-0.5 align-middle" />
         </p>
-        <div className="mt-10 flex gap-3 border-t border-foreground pt-4">
-          <SourceMark n={1} className="mt-px" />
-          <div>
-            <p className="text-xs leading-5 text-muted-foreground">
-              product.md, from the documentation of Cortex
-            </p>
-            <blockquote className="mt-2 font-serif text-base leading-relaxed">
-              So Cortex answers only from your documents, shows the passages it used, and{" "}
-              <span className="marker">says when it did not find an answer</span>.
-            </blockquote>
-          </div>
-        </div>
+        <blockquote className="mt-3 font-serif leading-relaxed">
+          So Cortex answers only from your documents, shows the passages it used, and{" "}
+          <span className="rounded-[4px] bg-mark box-decoration-clone px-[0.15em]">
+            says when it did not find an answer
+          </span>
+          .
+        </blockquote>
+        <p className="mt-2 text-xs">product.md, from the documentation of Cortex</p>
       </div>
-    </div>
+    </Aura>
   )
 }

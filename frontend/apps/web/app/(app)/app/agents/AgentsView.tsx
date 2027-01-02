@@ -19,9 +19,11 @@ import {
   Icon,
   Input,
   Label,
+  Orb,
   PageHeader,
   Skeleton,
   Textarea,
+  Thinking,
   toast,
 } from "@cortex/ui"
 
@@ -178,16 +180,11 @@ function RunAgentDialog({ agent, onClose }: { agent: Agent | null; onClose: () =
         </form>
         <div aria-live="polite">
           {run.isPending ? (
-            <output className="block space-y-2.5 border-t border-foreground pt-4">
-              <span className="sr-only">The agent is working…</span>
-              <Skeleton size="h-4 w-3/4" />
-              <Skeleton size="h-4 w-2/3" />
-              <Skeleton size="h-4 w-1/2" />
-            </output>
+            <Thinking className="rounded-xl bg-muted px-4 py-3">The agent is working…</Thinking>
           ) : run.isError ? (
             <p className="text-sm text-error">{toFrontendError(run.error).message}</p>
           ) : run.data ? (
-            <div className="space-y-3 border-t border-foreground pt-3">
+            <div className="space-y-3 rounded-xl bg-muted p-4">
               <h3 className="text-[0.9375rem] font-semibold">Answer</h3>
               <p className="max-h-72 overflow-y-auto whitespace-pre-wrap break-words text-base leading-relaxed">
                 {run.data.result || "The agent finished without an answer."}
@@ -261,6 +258,9 @@ function DeleteAgentDialog({ agent, onClose }: { agent: Agent | null; onClose: (
   )
 }
 
+const GRID = "grid gap-5 sm:grid-cols-2 xl:grid-cols-3"
+const TONES = ["green", "orange", "blue"] as const
+
 export function AgentsView() {
   const agents = useAgents()
   const canEdit = useCurrentUserRole() !== "viewer"
@@ -270,7 +270,7 @@ export function AgentsView() {
   const items = agents.data?.items ?? []
 
   return (
-    <div className="flex max-w-5xl flex-col gap-6">
+    <div className="mx-auto flex max-w-7xl flex-col gap-6">
       <PageHeader
         title="Agents"
         description="Give an agent instructions once, then run it on a task. It searches your documents in several steps."
@@ -285,13 +285,10 @@ export function AgentsView() {
       />
 
       {agents.isLoading ? (
-        <output className="block divide-y divide-divider border-t border-foreground">
+        <output className={GRID}>
           <span className="sr-only">Loading agents…</span>
           {[0, 1, 2].map((i) => (
-            <div key={i} className="space-y-3 py-5">
-              <Skeleton size="h-4 w-48" />
-              <Skeleton size="h-3 w-96" className="max-w-full" />
-            </div>
+            <Skeleton key={i} size="h-52 w-full rounded-2xl" />
           ))}
         </output>
       ) : agents.isLoadingError ? (
@@ -312,14 +309,15 @@ export function AgentsView() {
           {...(canEdit ? { actionLabel: "New agent", onAction: () => setCreating(true) } : {})}
         />
       ) : (
-        <ul className="divide-y divide-divider border-t border-foreground">
-          {items.map((a) => (
+        <ul className={GRID}>
+          {items.map((a, i) => (
             <li
               key={a.id}
-              className="flex flex-col gap-3 py-5 sm:flex-row sm:items-start sm:justify-between sm:gap-8"
+              className="glass flex flex-col justify-between gap-6 rounded-2xl p-5 sm:p-6"
             >
               <div className="min-w-0">
-                <h2 className="flex flex-wrap items-center gap-2 text-base font-semibold">
+                <Orb tone={TONES[i % TONES.length]} className="mb-5 w-11" />
+                <h2 className="flex flex-wrap items-center gap-2 text-lg font-medium tracking-[-0.02em]">
                   <span className="min-w-0 break-words">{a.name}</span>
                   {/* Active is the normal state; only another one needs a word. */}
                   {a.status === "active" ? null : (
@@ -337,9 +335,9 @@ export function AgentsView() {
                 </p>
               </div>
               {canEdit ? (
-                <div className="flex shrink-0 gap-1">
+                <div className="flex gap-1">
                   <Button
-                    variant="outline"
+                    variant="default"
                     size="sm"
                     onClick={() => setRunning(a)}
                     disabled={a.status !== "active"}

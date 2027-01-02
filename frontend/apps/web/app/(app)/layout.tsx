@@ -5,7 +5,16 @@
 import { usePathname } from "next/navigation"
 import { type ReactNode, useState } from "react"
 
-import { Button, Drawer, DrawerClose, DrawerContent, DrawerTitle, Icon } from "@cortex/ui"
+import {
+  Aurora,
+  Button,
+  Drawer,
+  DrawerClose,
+  DrawerContent,
+  DrawerTitle,
+  Icon,
+  cn,
+} from "@cortex/ui"
 
 import { ProtectedRoute } from "@/components/auth"
 import { DocumentDetailDrawer } from "@/components/documents/detail/DocumentDetailDrawer"
@@ -30,12 +39,13 @@ function AppShell({ children }: { children: ReactNode }) {
   // The entry animation replays per nav section, not per URL, so switching
   // conversations or opening a document doesn't remount the section's layout.
   const pathname = usePathname() ?? ""
-  // Chat, documents and the graph are edge-to-edge workspaces; other pages sit in a padded column.
-  const fullBleed = /^\/(chat|app\/documents|app\/graph)(\/|$)/.test(pathname)
+  // Chat and the graph fill the window and scroll inside; other pages scroll as a whole.
+  const fills = /^\/(chat|app\/graph)(\/|$)/.test(pathname)
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
 
   return (
-    <div className="flex h-dvh overflow-hidden bg-background text-foreground">
+    <div className="relative isolate flex h-dvh overflow-hidden bg-background text-foreground">
+      <Aurora />
       <div className="hidden md:block">
         <AppSidebar state="expanded" />
       </div>
@@ -45,7 +55,7 @@ function AppShell({ children }: { children: ReactNode }) {
         <DrawerContent
           side="left"
           aria-describedby={undefined}
-          className="w-72 gap-0 bg-background-2 p-0 md:hidden"
+          className="w-72 gap-0 p-0 md:hidden"
         >
           <DrawerTitle className="sr-only">Navigation</DrawerTitle>
           <AppSidebar state="mobile" onNavigate={() => setMobileNavOpen(false)} />
@@ -54,7 +64,7 @@ function AppShell({ children }: { children: ReactNode }) {
               variant="ghost"
               size="icon"
               aria-label="Close navigation"
-              className="absolute top-2 right-2"
+              className="absolute top-3 right-3"
             >
               <Icon name="X" tone="current" />
             </Button>
@@ -67,15 +77,14 @@ function AppShell({ children }: { children: ReactNode }) {
         <RateLimitBanner />
         <main
           id="main"
-          className={
-            fullBleed
-              ? "flex-1 overflow-y-auto"
-              : "flex-1 overflow-y-auto px-4 py-6 sm:px-6 sm:py-8"
-          }
+          className={cn(
+            "flex-1 overflow-y-auto",
+            fills ? "p-2 pt-0 md:pl-0" : "px-4 pt-2 pb-8 sm:px-6 sm:pt-4",
+          )}
         >
           <div
             key={navItemFor(pathname)?.href ?? pathname}
-            className={fullBleed ? "animate-rise-in h-full" : "animate-rise-in"}
+            className={cn("animate-rise-in", fills && "h-full")}
           >
             {children}
           </div>

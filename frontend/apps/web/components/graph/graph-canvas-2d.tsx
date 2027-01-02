@@ -96,6 +96,11 @@ export function GraphCanvas2D({
       <div className="grid min-h-full w-max min-w-full place-items-center">
         {/* biome-ignore lint/a11y/noSvgWithoutTitle: the group around it has the name */}
         <svg width={size} height={size} viewBox={`${-size / 2} ${-size / 2} ${size} ${size}`}>
+          {/* One light for all balls, whatever their colour. */}
+          <radialGradient id="ball-light" cx="0.35" cy="0.28" r="0.8">
+            <stop offset="0" stopColor="var(--aura-paper)" stopOpacity="0.85" />
+            <stop offset="0.5" stopColor="var(--aura-paper)" stopOpacity="0" />
+          </radialGradient>
           {data.edges.map((edge) => {
             const from = places.get(edge.source)
             const to = places.get(edge.target)
@@ -121,7 +126,7 @@ export function GraphCanvas2D({
             if (!place) return null
             const state = states.get(node.id) ?? "default"
             const focused = state === "selected" || state === "traced"
-            const r = focused ? 11 : 7
+            const r = focused ? 14 : 10
             return (
               <g
                 key={node.id}
@@ -153,6 +158,7 @@ export function GraphCanvas2D({
                   style={{ fill: `var(${nodeToken(state, node.type)})` }}
                   fillOpacity={state === "dimmed" ? DIMMED_OPACITY : 1}
                 />
+                {state === "dimmed" ? null : <circle r={r} fill="url(#ball-light)" />}
                 <text
                   y={r + 16}
                   textAnchor="middle"

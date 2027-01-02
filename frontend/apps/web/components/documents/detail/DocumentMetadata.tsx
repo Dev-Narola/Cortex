@@ -17,7 +17,7 @@ const ROW = "grid grid-cols-[5rem_minmax(0,1fr)] items-center gap-4 py-2.5"
 
 export function DocumentMetadata({ document, idAction }: DocumentMetadataProps): ReactNode {
   return (
-    <dl className="divide-y divide-divider border-t border-foreground text-sm [&_dt]:text-muted-foreground">
+    <dl className="divide-y divide-foreground/[0.07] text-sm [&_dt]:text-muted-foreground">
       <div className={ROW}>
         <dt>Type</dt>
         <dd title={document.mime_type}>{fileType(document.mime_type)}</dd>

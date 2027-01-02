@@ -2,7 +2,7 @@
 
 "use client"
 
-import { Section, Skeleton } from "@cortex/ui"
+import { Aura, DotNumber, Skeleton, TickScale } from "@cortex/ui"
 
 import { useUsageSummary } from "@/hooks/usage"
 import { formatCompact, formatCost, formatInt } from "@/lib/utils/format"
@@ -18,55 +18,50 @@ export function UsageSummary() {
   if (isLoadingError) return <LoadError what="the usage" error={error} onRetry={refetch} />
   if (isLoading || !data) {
     return (
-      <Section>
-        <output
-          data-testid="usage-summary-skeleton"
-          aria-label="Loading usage"
-          className="flex flex-wrap items-end gap-x-14 gap-y-6"
-        >
-          <Skeleton size="h-20 w-52" />
-          <Skeleton size="h-12 w-24" />
-          <Skeleton size="h-12 w-24" />
-        </output>
-      </Section>
+      <output data-testid="usage-summary-skeleton" aria-label="Loading usage" className="block">
+        <Skeleton size="h-64 w-full rounded-2xl" />
+      </output>
     )
   }
 
   const tokens =
     data.embedding_tokens + data.completion_input_tokens + data.completion_output_tokens
+  const from = new Date(data.period.from)
+  const daysInMonth = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth() + 1, 0))
   return (
-    <Section aria-label="This month">
-      <dl data-testid="usage-summary" className="flex flex-wrap items-end gap-x-14 gap-y-6">
-        <div>
-          <dt className="text-sm text-muted-foreground">
-            Estimated cost,{" "}
-            <span data-testid="usage-stat-period">
-              {days.formatRange(new Date(data.period.from), new Date(data.period.to))}
-            </span>
-          </dt>
-          <dd
-            data-testid="usage-stat-cost"
-            className="tabular mt-1 text-5xl font-semibold leading-none tracking-tight"
+    <section aria-label="This month">
+      <Aura tone="orange" data-testid="usage-summary" className="flex flex-col gap-8 p-5 sm:p-7">
+        <div className="flex flex-wrap justify-between gap-x-6 gap-y-3 text-aura-ink">
+          <h2 className="text-lg font-medium tracking-[-0.02em]">Estimated cost</h2>
+          <p
+            data-testid="usage-stat-period"
+            className="tabular rounded-full bg-aura-paper/85 px-3 py-1 text-xs"
           >
-            {formatCost(data.estimated_cost_usd)}
-          </dd>
+            {days.formatRange(from, new Date(data.period.to))}
+          </p>
         </div>
-        <Figure label="Model calls" testId="usage-stat-requests">
-          {formatInt(data.requests)}
-        </Figure>
-        <Figure label="Tokens" testId="usage-stat-tokens">
-          {formatCompact(tokens)}
-        </Figure>
-      </dl>
-    </Section>
+        <p data-testid="usage-stat-cost" className="flex justify-center">
+          <DotNumber value={formatCost(data.estimated_cost_usd)} className="h-16 sm:h-20" />
+        </p>
+        <TickScale count={daysInMonth.getUTCDate()} at={new Date(data.period.to).getUTCDate()} />
+        <dl className="flex flex-wrap gap-2">
+          <Figure label="Model calls" testId="usage-stat-requests">
+            {formatInt(data.requests)}
+          </Figure>
+          <Figure label="Tokens" testId="usage-stat-tokens">
+            {formatCompact(tokens)}
+          </Figure>
+        </dl>
+      </Aura>
+    </section>
   )
 }
 
 function Figure({ label, testId, children }: { label: string; testId: string; children: string }) {
   return (
-    <div>
-      <dt className="text-sm text-muted-foreground">{label}</dt>
-      <dd data-testid={testId} className="tabular mt-1 text-xl leading-none">
+    <div className="flex items-baseline gap-2 rounded-full bg-aura-paper/85 px-3.5 py-1.5 text-sm text-aura-ink">
+      <dt>{label}</dt>
+      <dd data-testid={testId} className="tabular font-semibold">
         {children}
       </dd>
     </div>

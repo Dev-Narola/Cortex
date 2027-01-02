@@ -33,19 +33,22 @@ const ErrorState = ({
   <div
     role="alert"
     className={cn(
-      "relative flex flex-col items-start gap-3 border-t border-destructive py-8",
+      "glass relative flex flex-col items-start gap-3 rounded-2xl px-6 py-7",
       className,
     )}
     {...props}
   >
     {code ? (
-      <span className="absolute right-0 top-3 font-mono text-xs text-destructive">{code}</span>
+      <span className="absolute right-6 top-6 font-mono text-xs text-destructive">{code}</span>
     ) : null}
-    <span aria-hidden className="text-destructive">
+    <span
+      aria-hidden
+      className="flex h-10 w-10 items-center justify-center rounded-full bg-error/12 text-destructive"
+    >
       {icon ?? <AlertTriangle className="h-5 w-5" />}
     </span>
     <div className="space-y-1">
-      <h3 className="text-base font-semibold text-foreground">{title}</h3>
+      <h3 className="text-lg font-medium tracking-[-0.02em] text-foreground">{title}</h3>
       {description ? <p className="max-w-md text-sm text-muted-foreground">{description}</p> : null}
     </div>
     {onRetry ? (

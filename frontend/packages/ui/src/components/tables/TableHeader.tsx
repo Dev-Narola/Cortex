@@ -14,8 +14,8 @@ const TableHeader = forwardRef<HTMLTableSectionElement, TableHeaderProps>(
     <thead
       ref={ref}
       className={cn(
-        "border-b border-t border-b-border border-t-foreground",
-        sticky ? "sticky top-0 z-10 bg-background" : "",
+        "border-b border-foreground/10",
+        sticky ? "sticky top-0 z-10 bg-card" : "",
         className,
       )}
       {...props}

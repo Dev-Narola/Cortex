@@ -11,7 +11,7 @@
 import { useRouter } from "next/navigation"
 import { type ReactNode, useEffect, useState } from "react"
 
-import { Spinner } from "@cortex/ui"
+import { Aurora, LogoMark } from "@cortex/ui"
 
 import { useSessionRestore } from "@/hooks/auth/useSessionRestore"
 import { resolvePostAuthDestination } from "@/lib/auth/post-auth-destination"
@@ -32,13 +32,12 @@ function useMounted(): boolean {
 function GateSpinner({ label }: { label?: string }) {
   return (
     <output
-      className="flex min-h-screen items-center justify-center bg-background"
+      className="relative isolate flex min-h-dvh flex-col items-center justify-center gap-5 bg-background"
       aria-live="polite"
     >
-      <div className="flex flex-col items-center gap-3 text-muted-foreground">
-        <Spinner size="lg" />
-        {label ? <p className="text-sm">{label}</p> : null}
-      </div>
+      <Aurora />
+      <LogoMark isThinking className="h-14" />
+      {label ? <p className="text-shimmer text-sm">{label}</p> : null}
     </output>
   )
 }

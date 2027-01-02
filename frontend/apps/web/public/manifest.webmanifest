@@ -4,11 +4,11 @@
   "description": "Answers from your documents, with the passages they come from.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#1d45c4",
+  "background_color": "#eceeec",
+  "theme_color": "#eceeec",
   "icons": [
     {
-      "src": "/favicon.svg",
+      "src": "/app-icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any maskable"

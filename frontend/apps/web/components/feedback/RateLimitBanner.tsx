@@ -41,7 +41,7 @@ export function RateLimitBanner({ className }: RateLimitBannerProps): ReactNode 
       aria-live="assertive"
       data-rate-limit-banner
       className={cn(
-        "flex items-center gap-3 border-b border-error bg-background px-4 py-2 text-sm sm:px-6",
+        "mx-4 mb-2 flex animate-rise-in items-center gap-3 rounded-full border border-error bg-card py-1.5 pr-1.5 pl-4 text-sm sm:mx-6",
         className,
       )}
     >

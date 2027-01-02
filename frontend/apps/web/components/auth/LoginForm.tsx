@@ -115,7 +115,7 @@ export function LoginForm() {
 
       {workspaces.length > 0 ? (
         <fieldset ref={chooserRef} tabIndex={-1} className="space-y-2 outline-none">
-          <legend className="mb-3 w-full border-t border-foreground pt-3 text-sm font-medium text-foreground">
+          <legend className="mb-3 w-full text-sm font-medium text-foreground">
             You are in several workspaces. Choose one to open.
           </legend>
           {workspaces.map((workspace) => (

@@ -44,7 +44,7 @@ export function ApiKeysPanel() {
   const [revoking, setRevoking] = useState<ApiKey | null>(null)
 
   return (
-    <div data-testid="api-keys-panel" className="space-y-8">
+    <div data-testid="api-keys-panel" className="space-y-6">
       <PageHeader
         title="API keys"
         description="A key lets a program or an AI client work with the documents of this workspace."
@@ -80,51 +80,55 @@ export function ApiKeysPanel() {
           data-testid="api-keys-panel-empty"
         />
       ) : (
-        <Table data-testid="api-keys-table">
-          <TableHeader>
-            <TableRow>
-              <TableHead className="pl-0">Name</TableHead>
-              <TableHead className="hidden sm:table-cell">May do</TableHead>
-              <TableHead>Last used</TableHead>
-              <TableHead className="hidden md:table-cell">Created</TableHead>
-              <TableHead className="pr-0">
-                <span className="sr-only">Actions</span>
-              </TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {data.map((key) => (
-              <TableRow key={key.id} data-testid={`api-key-row-${key.id}`}>
-                <TableCell className="min-w-32 pl-0">
-                  <p className="font-medium [overflow-wrap:anywhere]">{key.name}</p>
-                  <p className="text-xs text-muted-foreground sm:hidden">{accessOf(key.scopes)}</p>
-                </TableCell>
-                <TableCell className="hidden sm:table-cell">{accessOf(key.scopes)}</TableCell>
-                <TableCell className="whitespace-nowrap text-muted-foreground">
-                  {key.last_used_at ? formatRelative(key.last_used_at) : "Never"}
-                </TableCell>
-                <TableCell className="tabular hidden whitespace-nowrap text-muted-foreground md:table-cell">
-                  {formatDate(key.created_at)}
-                </TableCell>
-                <TableCell align="right" className="pr-0">
-                  {key.revoked_at ? (
-                    <Badge data-testid={`api-key-status-${key.id}`}>Revoked</Badge>
-                  ) : mayManage ? (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setRevoking(key)}
-                      aria-label={`Revoke ${key.name}`}
-                      data-testid={`api-key-revoke-${key.id}`}
-                    >
-                      Revoke
-                    </Button>
-                  ) : null}
-                </TableCell>
+        <div className="glass rounded-2xl px-5 py-3 sm:px-6">
+          <Table data-testid="api-keys-table">
+            <TableHeader>
+              <TableRow>
+                <TableHead className="pl-0">Name</TableHead>
+                <TableHead className="hidden sm:table-cell">May do</TableHead>
+                <TableHead>Last used</TableHead>
+                <TableHead className="hidden md:table-cell">Created</TableHead>
+                <TableHead className="pr-0">
+                  <span className="sr-only">Actions</span>
+                </TableHead>
               </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+            </TableHeader>
+            <TableBody>
+              {data.map((key) => (
+                <TableRow key={key.id} data-testid={`api-key-row-${key.id}`}>
+                  <TableCell className="min-w-32 pl-0">
+                    <p className="font-medium [overflow-wrap:anywhere]">{key.name}</p>
+                    <p className="text-xs text-muted-foreground sm:hidden">
+                      {accessOf(key.scopes)}
+                    </p>
+                  </TableCell>
+                  <TableCell className="hidden sm:table-cell">{accessOf(key.scopes)}</TableCell>
+                  <TableCell className="whitespace-nowrap text-muted-foreground">
+                    {key.last_used_at ? formatRelative(key.last_used_at) : "Never"}
+                  </TableCell>
+                  <TableCell className="tabular hidden whitespace-nowrap text-muted-foreground md:table-cell">
+                    {formatDate(key.created_at)}
+                  </TableCell>
+                  <TableCell align="right" className="pr-0">
+                    {key.revoked_at ? (
+                      <Badge data-testid={`api-key-status-${key.id}`}>Revoked</Badge>
+                    ) : mayManage ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setRevoking(key)}
+                        aria-label={`Revoke ${key.name}`}
+                        data-testid={`api-key-revoke-${key.id}`}
+                      >
+                        Revoke
+                      </Button>
+                    ) : null}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
       )}
 
       <GenerateApiKeyModal open={createOpen} onOpenChange={setCreateOpen} />

@@ -20,10 +20,8 @@ const TooltipContent = forwardRef<
       ref={ref}
       sideOffset={sideOffset}
       className={cn(
-        "z-50 overflow-hidden rounded-md bg-foreground px-2 py-1 text-xs text-background",
-        "data-[state=delayed-open]:animate-in data-[state=closed]:animate-out",
-        "data-[state=closed]:fade-out-0 data-[state=delayed-open]:fade-in-0",
-        "data-[state=closed]:zoom-out-95 data-[state=delayed-open]:zoom-in-95",
+        "z-50 overflow-hidden rounded-full bg-foreground px-3 py-1 text-xs text-background",
+        "data-[state=delayed-open]:animate-pop-in",
         className,
       )}
       {...props}

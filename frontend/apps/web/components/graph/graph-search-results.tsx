@@ -17,7 +17,7 @@ export interface GraphSearchResultsProps {
   onSelect: (id: string) => void
 }
 
-const SURFACE = "mt-1 rounded-xl border border-border-strong bg-popover shadow-lg"
+const SURFACE = "glass-float mt-2 rounded-xl"
 
 export function GraphSearchResults({
   results,
@@ -43,7 +43,7 @@ export function GraphSearchResults({
     <ul
       aria-label="Search results"
       data-testid="graph-search-results"
-      className={`${SURFACE} overflow-hidden p-1`}
+      className={`${SURFACE} overflow-hidden p-1.5`}
     >
       {entities.slice(0, MAX_RESULTS).map((entity) => (
         <li key={entity.id}>

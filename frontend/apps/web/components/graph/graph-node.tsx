@@ -1,4 +1,4 @@
-/** One entity in the 3D view: a flat disc of colour with its name below. */
+/** One entity in the 3D view: a shiny ball with its name below. */
 
 "use client"
 
@@ -59,8 +59,10 @@ export const GraphNode = memo(function GraphNode({
         }}
         onPointerOut={() => setHovered(false)}
       >
-        <meshBasicMaterial
+        <meshPhongMaterial
           color={color}
+          specular={color}
+          shininess={45}
           transparent
           opacity={state === "dimmed" ? DIMMED_OPACITY : 1}
         />

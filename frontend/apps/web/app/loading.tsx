@@ -1,9 +1,9 @@
-import { Logo } from "@cortex/ui"
+import { LogoMark } from "@cortex/ui"
 
 export default function Loading() {
   return (
     <output aria-label="Loading" className="flex min-h-dvh items-center justify-center">
-      <Logo size="lg" showText={false} className="animate-pulse" />
+      <LogoMark isThinking className="h-14" />
     </output>
   )
 }

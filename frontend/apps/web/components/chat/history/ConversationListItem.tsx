@@ -76,13 +76,13 @@ export function ConversationListItem({
         data-conversation-id={conversation.id}
         title={conversation.title}
         className={cn(
-          "block rounded-md py-1.5 pr-9 pl-2.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          isActive ? "bg-brand-soft" : "hover:bg-muted",
+          "block rounded-xl py-2 pr-9 pl-3 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          isActive ? "bg-glass-strong shadow-soft" : "hover:bg-glass",
         )}
       >
         <span
           data-conversation-title
-          className={cn("block truncate text-sm", isActive ? "font-medium text-brand-ink" : "")}
+          className={cn("block truncate text-sm", isActive && "font-medium")}
         >
           {conversation.title}
         </span>
@@ -93,7 +93,7 @@ export function ConversationListItem({
           </span>
         ) : null}
       </Link>
-      <div className="absolute top-1.5 right-1">
+      <div className="absolute top-2.5 right-1.5">
         <ConversationActionMenu
           onRename={() => setMode("renaming")}
           onDelete={() => setMode("deleting")}

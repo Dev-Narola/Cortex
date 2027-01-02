@@ -47,7 +47,7 @@ export function AuditLogPanel() {
   const filtered = Object.values(filters).some((v) => v !== undefined)
 
   return (
-    <div data-testid="audit-log-panel" className="space-y-8">
+    <div data-testid="audit-log-panel" className="space-y-6">
       <PageHeader
         title="Audit log"
         description="Who did what in this workspace, newest first. Nobody can change or delete an entry."
@@ -84,7 +84,7 @@ export function AuditLogPanel() {
           data-testid="audit-log-empty"
         />
       ) : (
-        <div className="space-y-4" data-testid="audit-log-body">
+        <div className="glass space-y-4 rounded-2xl p-4 sm:p-6" data-testid="audit-log-body">
           <AuditLogTable events={data.items} people={people} onOpen={setOpenEvent} />
           <nav
             aria-label="Pages of the audit log"

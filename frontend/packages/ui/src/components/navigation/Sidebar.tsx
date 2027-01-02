@@ -23,7 +23,7 @@ const Sidebar = forwardRef<HTMLElement, SidebarProps>(
       ref={ref}
       data-state={state}
       className={cn(
-        "flex h-full flex-col border-r border-border bg-background-2 text-foreground",
+        "flex h-full flex-col text-foreground",
         "transition-[width] duration-200 ease-out",
         STATE[state],
         className,

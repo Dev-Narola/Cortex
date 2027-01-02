@@ -58,7 +58,7 @@ describe("Badge", () => {
         Done
       </Badge>,
     )
-    expect(screen.getByTestId("b").className).toMatch(/success/)
+    expect(screen.getByTestId("b").className).toMatch(/bg-mark/)
   })
 })
 

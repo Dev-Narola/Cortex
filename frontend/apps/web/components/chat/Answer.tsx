@@ -32,19 +32,13 @@ export function Answer({ content, citations, isActive = false, children }: Answe
 
   return (
     <div className="grid grid-cols-1 gap-x-10 gap-y-6 @3xl:grid-cols-[minmax(0,1fr)_15rem] @5xl:grid-cols-[minmax(0,42rem)_18rem]">
-      <div className="min-w-0 max-w-[42rem]">
+      <div className={cn("min-w-0 max-w-[42rem]", isActive && "is-writing")}>
         <MarkdownMessage content={content} citations={citations} open={open} onOpen={show} />
-        {isActive ? (
-          <span
-            aria-hidden
-            className="mt-1 inline-block h-[1.1em] w-[3px] animate-caret bg-primary align-text-bottom"
-          />
-        ) : null}
         {children}
       </div>
       {citations.length > 0 ? (
         <aside aria-label="Sources">
-          <ol className="flex flex-col gap-4">
+          <ol className="flex flex-col gap-3">
             {citations.map((c) => (
               <Source
                 key={c.chunkId}
@@ -73,7 +67,7 @@ function Source({
   onToggle: () => void
 }) {
   return (
-    <li id={id} className="scroll-m-4 border-t border-border pt-2.5">
+    <li id={id} className="scroll-m-4 rounded-xl bg-glass-strong p-3.5 shadow-soft">
       <button
         type="button"
         onClick={onToggle}

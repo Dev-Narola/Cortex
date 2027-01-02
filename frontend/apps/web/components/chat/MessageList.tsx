@@ -1,10 +1,10 @@
-/** The conversation: each question with a strong line above it, its answer below. */
+/** The conversation: each question in a dark bubble on the right, its answer below. */
 
 "use client"
 
 import { type ReactNode, useEffect, useRef } from "react"
 
-import { cn } from "@cortex/ui"
+import { Skeleton, Thinking, cn } from "@cortex/ui"
 
 import type { ActiveStream } from "@/hooks/chat/conversationStreamStore"
 import type { Message } from "@/types/conversation"
@@ -60,7 +60,7 @@ export function MessageList({
           m.role === "user" ? (
             <Question key={m.id} content={m.content} isFirst={i === 0} />
           ) : (
-            <article key={m.id} aria-label="Answer" data-role={m.role} className="pt-3">
+            <article key={m.id} aria-label="Answer" data-role={m.role} className="pt-6">
               <Answer content={m.content} citations={m.citations ?? []}>
                 <MessageActions
                   content={m.content}
@@ -80,12 +80,20 @@ export function MessageList({
             aria-label="Answer"
             aria-busy={isActive}
             data-streaming={isActive}
-            className="pt-3"
+            className="pt-6"
           >
             {isActive ? (
-              <output className={stream.content ? "sr-only" : "text-muted-foreground"}>
+              // One element for both, so that a screen reader says the change.
+              <Thinking className={stream.content ? "sr-only" : undefined}>
                 {stream.content ? "Cortex is answering." : "Looking in your documents…"}
-              </output>
+              </Thinking>
+            ) : null}
+            {isActive && !stream.content ? (
+              <div className="mt-5 max-w-[42rem] space-y-3">
+                <Skeleton size="h-3.5 w-11/12" />
+                <Skeleton size="h-3.5 w-full" />
+                <Skeleton size="h-3.5 w-3/5" />
+              </div>
             ) : null}
             {stream.content ? (
               <Answer
@@ -113,12 +121,12 @@ function Question({ content, isFirst }: { content: string; isFirst: boolean }) {
     <article
       aria-label="Question"
       data-role="user"
-      className={cn("border-t border-foreground pt-3", isFirst ? "mt-6 sm:mt-8" : "mt-10")}
+      className={cn("flex animate-rise-in justify-end", isFirst ? "mt-5 sm:mt-8" : "mt-12")}
     >
       <p
         className={cn(
-          "max-w-[42rem] whitespace-pre-wrap break-words text-foreground",
-          content.length > 280 ? "text-base" : "text-lg font-semibold leading-snug",
+          "max-w-[min(36rem,92%)] whitespace-pre-wrap break-words rounded-[1.5rem] rounded-br-md bg-primary px-5 py-3 text-primary-foreground",
+          content.length > 280 ? "text-base" : "text-lg leading-snug tracking-[-0.01em]",
         )}
       >
         {content}

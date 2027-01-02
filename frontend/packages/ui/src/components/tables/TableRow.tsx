@@ -24,7 +24,7 @@ const TableRow = forwardRef<HTMLTableRowElement, TableRowProps>(
       ref={ref}
       data-state={state === "default" ? undefined : state}
       className={cn(
-        "border-b border-divider transition-colors last:border-b-0",
+        "border-b border-foreground/[0.07] transition-colors last:border-b-0",
         interactive ? "hover:bg-muted cursor-pointer" : "",
         STATE[state],
         className,

@@ -64,7 +64,7 @@ export function DocumentRow({
               <Button
                 variant="outline"
                 size="sm"
-                className="h-7 px-2"
+                className="h-7 px-3"
                 aria-label={`Retry ${title}`}
                 onClick={(e) => {
                   e.stopPropagation()

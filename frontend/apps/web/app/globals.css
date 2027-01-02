@@ -46,6 +46,19 @@
   padding-left: 0.75rem;
   color: var(--muted-foreground);
 }
+/* While an answer is written, the cursor blinks behind its last word. */
+.is-writing .md-answer > :last-child:not(ul, ol, pre, table, hr)::after,
+.is-writing .md-answer > :is(ul, ol):last-child > li:last-child::after {
+  content: "";
+  display: inline-block;
+  width: 3px;
+  height: 1.1em;
+  margin-left: 0.2em;
+  border-radius: 2px;
+  background-color: var(--foreground);
+  vertical-align: text-bottom;
+  animation: caret 1s steps(1) infinite;
+}
 .md-answer hr {
   border-color: var(--divider);
 }

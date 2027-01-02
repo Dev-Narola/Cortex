@@ -3,6 +3,7 @@
 @import "./tokens.css";
 @import "./motion.css";
 @import "tailwindcss";
+@import "./effects.css";
 
 /* Where class names live. Automatic discovery fails in this pnpm workspace on Windows. */
 @source "../../../../apps/web/app/**/*.{ts,tsx}";
@@ -53,6 +54,12 @@
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
   --color-chart-6: var(--chart-6);
+  --color-glass: var(--glass);
+  --color-glass-strong: var(--glass-strong);
+  --color-aura-ink: var(--aura-ink);
+  --color-aura-paper: var(--aura-paper);
+  --transition-duration-fast: var(--duration-fast);
+  --transition-duration-base: var(--duration-base);
 }
 
 /* Values that live in tokens.css. `reference` stops this beta of Tailwind from writing
@@ -63,14 +70,13 @@
   --radius-lg: var(--radius-lg);
   --radius-xl: var(--radius-xl);
   --radius-2xl: var(--radius-2xl);
+  --shadow-soft: var(--shadow-soft);
   --shadow-lg: var(--shadow-lg);
   --shadow-xl: var(--shadow-xl);
   --font-sans: var(--font-sans);
   --font-serif: var(--font-serif);
   --font-mono: var(--font-mono);
   --ease-out-quint: var(--ease-out-quint);
-  --duration-fast: var(--duration-fast);
-  --duration-base: var(--duration-base);
 }
 
 /* In the base layer, so that a class such as border-foreground wins. */
@@ -90,9 +96,19 @@
     -moz-osx-font-smoothing: grayscale;
   }
 
+  /* The bar of the website stays on top; a link to a section stops below it. */
+  html {
+    scroll-padding-top: 6rem;
+  }
+
   ::selection {
     background-color: var(--mark);
     color: var(--mark-foreground);
+  }
+  /* On lime the marker would not show. */
+  :is(.bg-mark, .bg-mark *)::selection {
+    background-color: var(--mark-foreground);
+    color: var(--mark);
   }
 
   h1,
@@ -106,7 +122,7 @@
 @utility marker {
   padding-inline: 0.15em;
   margin-inline: -0.15em;
-  border-radius: 1px;
+  border-radius: 4px;
   background-color: var(--mark-soft);
   color: inherit;
   -webkit-box-decoration-break: clone;

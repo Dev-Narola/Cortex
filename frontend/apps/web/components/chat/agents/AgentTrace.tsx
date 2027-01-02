@@ -14,7 +14,7 @@ export function AgentTrace({ steps }: { steps: AgentToolCall[] }) {
           The agent used no tools and wrote no answer.
         </p>
       ) : (
-        <ol className="-mt-2 divide-y divide-divider" data-testid="agent-trace-steps">
+        <ol className="-mt-2 divide-y divide-foreground/[0.07]" data-testid="agent-trace-steps">
           {steps.map((step, i) => (
             <AgentTraceStep key={step.id} index={i + 1} step={step} />
           ))}
