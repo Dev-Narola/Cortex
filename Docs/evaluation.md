@@ -4,9 +4,9 @@ Normal tests say if the code works. They cannot say if search finds the right pa
 
 ## State today
 
-**There are no scores to report yet.** The method below is new. The full run needs a model key and has not been done on the current question set. Older numbers from earlier versions were removed, because the questions, the documents and the models have changed.
+**There are no scores to report yet.** The method below is new. The full run, with ranking and answers, needs a model key and has not been done on the current question set. Older numbers from earlier versions were removed, because the questions, the documents and the models have changed.
 
-CI runs one part on every push: keyword search, which needs no model.
+CI runs a part on every push: all ways of searching except the one with ranking. They need no key, because the embedding model runs on the same machine. The numbers are in the log of the run. [ADR 0034](adr/0034-local-embedding-model.md) has a first comparison of embedding models.
 
 ## What is measured
 
@@ -25,8 +25,8 @@ If you change a document, a quoted sentence may be gone. Then change the questio
 
 ```bash
 cd Cortex
-python scripts/run_evals.py retrieval                       # needs a model key
-python scripts/run_evals.py retrieval --strategies keyword  # needs only PostgreSQL
+python scripts/run_evals.py retrieval                                     # needs a model key
+python scripts/run_evals.py retrieval --strategies keyword,vector,hybrid  # needs only PostgreSQL
 ```
 
 Four ways of searching get the same questions, so each part has to prove its worth: `keyword`, `vector`, `hybrid` (both, merged) and `hybrid_rerank` (production).

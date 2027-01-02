@@ -1,4 +1,4 @@
-"""``EmbeddingProvider`` for OpenAI and OpenAI-compatible APIs (NVIDIA NIM)."""
+"""``EmbeddingProvider`` for OpenAI and OpenAI-compatible APIs."""
 
 from __future__ import annotations
 
@@ -30,8 +30,6 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
     """Turns text into vectors with an OpenAI-compatible API.
 
     Every vector must have ``dimensions`` values, the width of the database column.
-    Set ``supports_dimensions=False`` for a model with a fixed size: the length is
-    then checked, but not requested.
     """
 
     def __init__(
@@ -41,20 +39,14 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
         base_url: str | None = None,
         model: str | None = None,
         dimensions: int | None = None,
-        supports_dimensions: bool = True,
         timeout: float | None = None,
         max_retries: int | None = None,
         use_cache: bool = True,
-        nim: bool = False,
     ) -> None:
         self.model = model or settings.EMBEDDING_MODEL
         self.dimensions = dimensions or settings.EMBEDDING_DIMENSIONS
-        self.supports_dimensions = supports_dimensions
         self.use_cache = use_cache
-        # Some NIM models need to know if a text is a question or a passage.
-        # ``truncate=END`` lets the server cut a text that is too long.
-        self.nim = nim
-        self.provider = "nvidia" if nim else "openai"
+        self.provider = "openai"
         # Usage that the provider reported for the last call; None after a cache hit.
         self.last_usage = None
         client_kwargs: dict = {
@@ -96,22 +88,16 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
             cached = await get_cache(key)
             if cached:
                 return [cached]
-        vectors = await self._call_provider(texts, input_type=input_type)
+        vectors = await self._call_provider(texts)
         if key:
             await set_cache(key, vectors[0], ttl_seconds=settings.EMBEDDING_CACHE_TTL_SECONDS)
         return vectors
 
-    async def _call_provider(self, texts: list[str], *, input_type: str = "passage") -> list[list[float]]:
-        create_kwargs: dict = {
-            "model": self.model,
-            "input": texts,
-        }
-        if self.nim:
-            create_kwargs["extra_body"] = {"input_type": input_type, "truncate": "END"}
-        if self.supports_dimensions:
-            create_kwargs["dimensions"] = self.dimensions
+    async def _call_provider(self, texts: list[str]) -> list[list[float]]:
         try:
-            response = await self._client.embeddings.create(**create_kwargs)
+            response = await self._client.embeddings.create(
+                model=self.model, input=texts, dimensions=self.dimensions
+            )
         except AuthenticationError as exc:
             raise PermanentEmbeddingError(
                 f"OpenAI authentication failed: {exc}",

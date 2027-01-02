@@ -43,7 +43,8 @@ from src.ingestion.workers.errors import (
 logger = logging.getLogger(__name__)
 
 # Also used by scripts/run_evals.py, so evals chunk exactly like production.
-DEFAULT_CHUNKING_CONFIG = ChunkingConfig(chunk_size=1000, overlap=150)
+# The local embedding model reads at most 512 of its own tokens (ADR-0034).
+DEFAULT_CHUNKING_CONFIG = ChunkingConfig(chunk_size=400, overlap=60)
 
 _BACKOFF_BASE_SECONDS: float = 5.0
 _BACKOFF_MAX_SECONDS: float = 300.0

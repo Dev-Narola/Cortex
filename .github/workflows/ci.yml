@@ -85,10 +85,10 @@ jobs:
           alembic upgrade head
       - name: Live Postgres + pgvector tests
         run: pytest -q -m live_infra tests/live --no-cov
-      # The production full-text search over Docs/, no model key needed. All four
-      # strategies run in evals.yml.
-      - name: Search evaluation, keyword only
-        run: python scripts/run_evals.py retrieval --strategies keyword
+      # The production search over Docs/ with the real embedding model. Only the
+      # reranker needs a model key; evals.yml runs it.
+      - name: Search evaluation without the reranker
+        run: python scripts/run_evals.py retrieval --strategies keyword,vector,hybrid
       - name: Coverage report
         if: always()
         uses: actions/upload-artifact@v4
@@ -121,7 +121,7 @@ jobs:
             SECRET_KEY=ci-only-secret-key-not-used-anywhere-else-0123456789 \
             DATABASE_URL=postgresql+psycopg://cortex:ci@postgres:5432/cortex \
             REDIS_URL=redis://redis:6379/0 \
-            S3_BUCKET=ci LLM_PROVIDER=nvidia EMBEDDING_PROVIDER=nvidia NVIDIA_API_KEY=ci > Cortex/.env
+            S3_BUCKET=ci LLM_PROVIDER=nvidia NVIDIA_API_KEY=ci > Cortex/.env
           cert=/opt/cortex/letsencrypt/live/localhost
           sudo install -d -o "$USER" "$cert"
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
@@ -136,6 +136,8 @@ jobs:
         run: NGINX_SITE=http docker compose run --rm --no-deps -T nginx nginx -t
       - name: Every service becomes healthy
         run: docker compose up -d --wait --wait-timeout 300
+      - name: The embedding model is in the image and runs without the network
+        run: docker compose exec -T worker python -m src.embedding.infrastructure.providers.local
       - name: The API answers through nginx; /metrics does not
         run: |
           curl -fsSk https://localhost/health/ready

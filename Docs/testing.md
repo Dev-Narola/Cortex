@@ -47,7 +47,7 @@ Playwright does **not** run in CI, because it needs a whole running system.
 4. All tests that need no server. At least 75 % of the lines must be run by a test; the number is in `Cortex/pyproject.toml`.
 5. All migrations on a real PostgreSQL: up, four steps down, up again.
 6. The live tests.
-7. The search evaluation with keyword search only, which needs no model key.
+7. The search evaluation by keyword, by vector and both, with the real embedding model. It needs no model key.
 
 **Production stack**
 

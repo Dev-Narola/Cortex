@@ -22,7 +22,8 @@ The numbers have gaps, because some records were merged into others or removed w
 | [0022](0022-otel-dependency-set.md) | Logs, metrics and traces |
 | [0023](0023-usage-events-and-cost-model.md) | Every model call is counted |
 | [0031](0031-react-three-fiber-for-knowledge-graph.md) | React Three Fiber for the graph page |
-| [0032](0032-provider-recovery-halfvec-llm-reranker.md) | New embedding model, half-size vectors, ranking by a model |
+| [0032](0032-provider-recovery-halfvec-llm-reranker.md) | Half-size vectors, ranking by a model |
 | [0033](0033-api-key-lookup-and-request-limits.md) | Find API keys fast, limit requests |
+| [0034](0034-local-embedding-model.md) | The embedding model runs on our own server |
 
-**A new decision** gets the next free number (0034) and a line in this table. Keep it to one page. When a decision changes, correct its record and add the date; do not leave a wrong one behind.
+**A new decision** gets the next free number (0035) and a line in this table. Keep it to one page. When a decision changes, correct its record and add the date; do not leave a wrong one behind.

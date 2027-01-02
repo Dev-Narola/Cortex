@@ -50,6 +50,9 @@ x-cortex-env: &cortex-env
   CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-https://cortex-red-three.vercel.app,http://localhost:3000}
   # The health checks call the API as "localhost".
   TRUSTED_HOSTS: ${TRUSTED_HOSTS:-${CORTEX_PUBLIC_HOST:-*}},localhost,127.0.0.1
+  # An old ../.env may still name NVIDIA's model and its size (ADR-0034).
+  EMBEDDING_PROVIDER: local
+  EMBEDDING_DIMENSIONS: "384"
   # Redis is small. An old ../.env may still say 7 days.
   EMBEDDING_CACHE_TTL_SECONDS: "3600"
 

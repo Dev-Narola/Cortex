@@ -6,7 +6,7 @@ Ask production one real question and exit 1 if it can't answer.
 Run on a schedule by .github/workflows/canary.yml; a failed run emails the
 repository owner. It covers what /health/ready must not (a provider outage
 would take the whole app out of rotation): upload -> S3 -> worker -> embedding
-API -> search -> streamed chat with a citation, all through the public URL.
+-> search -> streamed chat with a citation, all through the public URL.
 
 It acts as a dedicated ``cortex-canary`` tenant. Its token is signed here and
 lasts 15 minutes, so there is no password to store or leak. The document and
@@ -65,7 +65,7 @@ def main() -> int:
             doc_id = upload.json()["id"]
             created.append((f"documents/{doc_id}", {}))
             status = wait_indexed(c, dict(c.headers), doc_id)
-            if not check("document indexed (storage, worker, embedding API)", status == "indexed", status):
+            if not check("document indexed (storage, worker, embedding)", status == "indexed", status):
                 return 1
             conversation = c.post(f"{API}/conversations", json={"title": "canary"}).json()["id"]
             created.append((f"conversations/{conversation}", {}))

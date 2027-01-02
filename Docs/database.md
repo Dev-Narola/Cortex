@@ -37,7 +37,7 @@ A document, its chunks and their vectors belong together. In one database they a
 | `chunk_index` | Position in the document. Unique inside the document |
 | `token_count` | Size in tokens |
 | `metadata` | Heading path, parser name, document version, page count of a PDF |
-| `embedding` | `halfvec(2048)`: 2,048 numbers in 16-bit form |
+| `embedding` | `halfvec(384)`: 384 numbers in 16-bit form |
 | `embedding_model` | The model that made the vector |
 | `tsv` | Words for keyword search. A database trigger fills it from `content` |
 
@@ -82,12 +82,12 @@ A document, its chunks and their vectors belong together. In one database they a
 
 The HNSW index covers all workspaces together, and the `tenant_id` filter runs after it. A small workspace next to a big one could then get too few results. So each vector query sets `hnsw.iterative_scan = strict_order`, which makes the index continue until it has enough rows. A test in `Cortex/tests/live/test_postgres_live.py` checks this case.
 
-`halfvec` is used because `pgvector` can index a normal `vector` only up to 2,000 dimensions, and the embedding model returns 2,048.
+`halfvec` needs half the space of a normal `vector`, and `pgvector` can index it up to 4,000 dimensions instead of 2,000.
 
 ## Changing the schema
 
 1. Change the model in the module's `models.py`.
-2. Add a migration in `Cortex/alembic/versions`. The newest one today is `w5_run_text_and_indexes`.
+2. Add a migration in `Cortex/alembic/versions`. The newest one today is `w6_embedding_halfvec_384`.
 3. Run `alembic upgrade head` in `Cortex/`.
 
 In production the API container runs `alembic upgrade head` when it starts. The worker does not, because two migrations at the same time could collide. CI runs every migration on a real PostgreSQL: up, four steps down, and up again.

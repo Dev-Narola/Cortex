@@ -109,8 +109,8 @@ class DocumentModel(Base):
 
 # Width of ``document_chunks.embedding`` (halfvec: HNSW supports up to 4000
 # dims). Must equal ``settings.EMBEDDING_DIMENSIONS``; checked at startup.
-# Changing it needs a migration + re-embedding (see ADR-0032).
-EMBEDDING_DIM = 2048
+# Changing it needs a migration + re-embedding (see ADR-0034).
+EMBEDDING_DIM = 384
 
 
 class TSVector(TypeDecorator):

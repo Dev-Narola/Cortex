@@ -1,9 +1,9 @@
 """
 Re-enqueue embedding for every document whose chunks lack vectors.
 
-Run after migration w1_embedding_halfvec_2048 (which clears vectors made by
-the retired model and moves their documents to 'embedding'), or any time an
-embedding run was lost:
+Run after a migration that changes the embedding model (it clears the old
+vectors and moves their documents to 'embedding'), or any time an embedding run
+was lost:
 
     docker exec cortex-worker python scripts/reembed.py [--dry-run]
 

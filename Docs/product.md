@@ -34,7 +34,7 @@ Each team has its own workspace. Nothing is shared between workspaces.
 
 ## What Cortex does not do
 
-- It does not train models. It uses the API of a provider: NVIDIA or OpenAI.
+- It does not train models. For chat it uses the API of a provider: NVIDIA or OpenAI. The model that finds passages by meaning is a small open one that runs on the server.
 - It does not connect to Slack, Google Drive or mail. You upload files.
 - It does not read scanned pages or pictures.
 - It has no payments. Usage is counted, but nothing is charged, and the plan of a workspace changes no limit.
@@ -49,4 +49,4 @@ Each team has its own workspace. Nothing is shared between workspaces.
 
 **Private chats.** A chat belongs to one person. Admins cannot read it. The audit log shows that a chat was opened, renamed or deleted. It holds the title of the chat, but not the messages. The web app makes the title from the first question, so admins can see that one line.
 
-**Free models first.** The default setup uses NVIDIA's free tier, so anybody can try Cortex at no cost. The price is a limit of about 40 requests a minute, and models that NVIDIA can retire at short notice. It has already happened; see [ADR 0032](adr/0032-provider-recovery-halfvec-llm-reranker.md).
+**Free models first.** The default setup uses NVIDIA's free tier for chat and a model on our own server for search, so anybody can try Cortex at no cost. The price is a limit of about 40 requests a minute, and models that NVIDIA can retire at short notice. It has happened twice; see [ADR 0032](adr/0032-provider-recovery-halfvec-llm-reranker.md) and [ADR 0034](adr/0034-local-embedding-model.md).

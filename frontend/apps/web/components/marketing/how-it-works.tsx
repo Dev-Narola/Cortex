@@ -21,9 +21,9 @@ const STEPS: ReadonlyArray<Step> = [
   },
   {
     name: "Split",
-    number: "1,000",
+    number: "400",
     unit: "tokens a passage",
-    text: "Each document is cut along its headings into passages of up to 1,000 tokens.",
+    text: "Each document is cut along its headings into passages of up to 400 tokens.",
   },
   {
     name: "Search",

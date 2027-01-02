@@ -31,7 +31,7 @@ A document is read in the background and cut into chunks along its headings. A q
 |---|---|
 | Backend | Python 3.12, FastAPI, SQLAlchemy, arq |
 | Data | PostgreSQL 16 with pgvector, Redis, S3 |
-| Models | NVIDIA (free tier) or OpenAI, chosen with a setting |
+| Models | Chat: NVIDIA (free tier) or OpenAI, chosen with a setting. Embeddings: a small open model that runs on the server |
 | Web app | Next.js 15, React 19, TypeScript, Tailwind CSS |
 | Hosting | One small AWS server with Docker, Vercel for the web app, GitHub Actions |
 
@@ -40,7 +40,7 @@ A document is read in the background and cut into chunks along its headings. A q
 The main path works: sign up, upload, search, chat with sources, graph, MCP, API keys. Know these limits before you use it:
 
 - **One small server.** No load balancer and no second copy. A deploy is a short outage.
-- **A free model tier** with about 40 calls a minute for all users together. One question needs three or four.
+- **A free model tier** with about 40 calls a minute for all users together. One question needs two or three.
 - **No OCR.** Scanned pages have no text and are refused. Citations show the passage, but not a page number.
 - **Search and answer quality have no published score yet.** The method is ready ([Docs/evaluation.md](Docs/evaluation.md)), but the full run on the present questions has not been done.
 - **Agents** pass their tests with a fake model. They have not been run with a live model since the last big fix.

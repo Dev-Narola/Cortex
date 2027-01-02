@@ -148,7 +148,7 @@ __all__: list[Any] = []
 
 
 class TestProductionRecovery:
-    """Audit C1/H2: NIM parameters, no silent vector slicing, real usage."""
+    """Audit C1/H2: no silent vector slicing."""
 
     @pytest.mark.asyncio
     async def test_longer_vector_is_rejected_not_sliced(self):
@@ -159,21 +159,6 @@ class TestProductionRecovery:
         )
         with pytest.raises(PermanentEmbeddingError):
             await provider.embed_batch(["hello"])
-
-    @pytest.mark.asyncio
-    async def test_nim_sends_input_type_and_server_truncation(self):
-        provider = OpenAIEmbeddingProvider(
-            api_key="dummy", dimensions=3, use_cache=False, supports_dimensions=False, nim=True
-        )
-        provider._client = MagicMock()
-        provider._client.embeddings.create = AsyncMock(
-            return_value=_fake_response([[0.1, 0.2, 0.3]])
-        )
-        await provider.embed_text("what is cortex")
-        kwargs = provider._client.embeddings.create.await_args.kwargs
-        assert kwargs["extra_body"] == {"input_type": "query", "truncate": "END"}
-        assert "dimensions" not in kwargs
-        assert provider.provider == "nvidia"
 
 
 @pytest.mark.asyncio

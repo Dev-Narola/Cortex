@@ -25,7 +25,10 @@ const FACTS = [
     "Runs on",
     "One small server with Docker Compose: the API, a worker, PostgreSQL with pgvector, and Redis. Files are kept in S3 or a compatible store.",
   ],
-  ["Models", "NVIDIA or OpenAI, chosen in the settings of the server."],
+  [
+    "Models",
+    "Answers come from NVIDIA or OpenAI, chosen in the settings. The model that searches by meaning runs on the server itself.",
+  ],
 ] as const
 
 const LIMITS = [

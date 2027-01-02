@@ -1,7 +1,7 @@
 # ADR 0019: The model provider can be changed with a setting
 
 - Status: accepted
-- Date: 2026-07-24, corrected 2026-12-30. Includes the former ADR 0030 (NVIDIA as provider)
+- Date: 2026-07-24, corrected 2026-12-30 and 2027-01-02. Includes the former ADR 0030 (NVIDIA as provider)
 
 ## Context
 
@@ -14,10 +14,10 @@ The code depends on small interfaces, and a setting chooses what is behind them:
 | Setting | Values |
 |---|---|
 | `LLM_PROVIDER` | `openai` or `nvidia` |
-| `EMBEDDING_PROVIDER` | `openai` or `nvidia` |
+| `EMBEDDING_PROVIDER` | `local` (a model on our own server, [ADR 0034](0034-local-embedding-model.md)) or `openai` |
 | `RERANKER_PROVIDER` | `llm` or `identity` (no ranking) |
 
-NVIDIA offers its models with the same web API as OpenAI. So both use the same Python package, `openai`, with another address (`NVIDIA_BASE_URL`). This needs no second package and almost no extra code.
+NVIDIA offers its chat models with the same web API as OpenAI. So both use the same Python package, `openai`, with another address (`NVIDIA_BASE_URL`). This needs no second package and almost no extra code.
 
 There are two interfaces for chat models, because the needs are different:
 

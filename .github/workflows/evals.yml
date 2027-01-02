@@ -42,7 +42,6 @@ jobs:
       REDIS_URL: redis://localhost:6379/0
       ENVIRONMENT: evals
       LLM_PROVIDER: nvidia
-      EMBEDDING_PROVIDER: nvidia
       NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
     steps:
       - name: The model key is set

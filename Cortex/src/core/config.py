@@ -90,13 +90,12 @@ class Settings(BaseSettings):
     # an answer off. "" for models that reject the parameter.
     NVIDIA_REASONING_EFFORT: str = "low"
 
-    # Embeddings: ``openai`` or ``nvidia``. The width must equal the
-    # ``document_chunks.embedding`` column (checked at startup), and a new model
-    # means re-embedding every chunk: scripts/reembed.py, ADR-0032.
-    EMBEDDING_PROVIDER: str = "openai"
+    # Embeddings: ``local`` (a small model on this machine, ADR-0034) or ``openai``.
+    # The width must equal the ``document_chunks.embedding`` column (checked at
+    # startup), and a new model means re-embedding every chunk: scripts/reembed.py.
+    EMBEDDING_PROVIDER: str = "local"
     EMBEDDING_MODEL: str = "text-embedding-3-large"  # with EMBEDDING_PROVIDER=openai
-    NVIDIA_EMBEDDING_MODEL: str = "nvidia/nemotron-3.5-embed-1b"
-    EMBEDDING_DIMENSIONS: int = 2048
+    EMBEDDING_DIMENSIONS: int = 384
     EMBEDDING_BATCH_SIZE: int = 100
     EMBEDDING_TIMEOUT: float = 30.0
     EMBEDDING_MAX_RETRIES: int = 3
@@ -141,6 +140,6 @@ def validate_runtime_settings(s: Settings = settings) -> None:
             raise RuntimeError("CORS_ALLOWED_ORIGINS must name the web app's origins in production.")
         if s.DEBUG:
             raise RuntimeError("DEBUG must be false in production.")
-        for provider in {s.LLM_PROVIDER.lower(), s.EMBEDDING_PROVIDER.lower()}:
+        for provider in {s.LLM_PROVIDER.lower(), s.EMBEDDING_PROVIDER.lower()} - {"local"}:
             if not getattr(s, f"{provider.upper()}_API_KEY", None):
                 raise RuntimeError(f"{provider.upper()}_API_KEY must be set: a provider uses it.")

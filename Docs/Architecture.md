@@ -25,7 +25,7 @@ flowchart LR
     API --> PG[("PostgreSQL + pgvector")]
     API --> Redis[("Redis")]
     API --> S3[("S3")]
-    API --> Models["Model API (NVIDIA or OpenAI)"]
+    API --> Models["Chat model API (NVIDIA or OpenAI)"]
     Redis --> Worker["Worker (arq)"]
     Worker --> PG
     Worker --> S3
@@ -53,7 +53,7 @@ Each folder in `Cortex/src` is one subject:
 |---|---|
 | `identity` | Workspaces (tenants), users, roles, login, API keys |
 | `ingestion` | Upload, reading files, chunks, document status |
-| `embedding` | Turns text into vectors |
+| `embedding` | Turns text into vectors, with a small model that runs in the API and in the worker ([ADR 0034](adr/0034-local-embedding-model.md)) |
 | `retrieval` | Search |
 | `conversation` | Chat and its history |
 | `knowledge_graph` | Entities and relationships found in documents |
@@ -98,7 +98,7 @@ The browser sees each change over the WebSocket `/ws/ingestion`. The worker publ
 
 ## Chunks
 
-A model cannot read a whole library, so documents are cut into chunks of up to 1,000 tokens. Neighbouring chunks share up to 150 tokens, so a sentence at a border is not lost. Cuts follow the headings of the document. Each chunk stores its heading path. Chunks from a PDF do **not** store a page number, so a citation shows the text of the passage, not a page. See [ADR 0012](adr/0012-chunking-strategy.md).
+A model cannot read a whole library, so documents are cut into chunks of up to 400 tokens. Neighbouring chunks share up to 60 tokens, so a sentence at a border is not lost. Cuts follow the headings of the document. Each chunk stores its heading path. Chunks from a PDF do **not** store a page number, so a citation shows the text of the passage, not a page. See [ADR 0012](adr/0012-chunking-strategy.md).
 
 ## Search
 
@@ -123,11 +123,11 @@ What happens when a part is down:
 
 | Broken part | Result |
 |---|---|
-| Embedding API (error, or slower than 5 seconds) | Keyword search only. The result is not cached. |
+| Embedding model (error, or slower than 5 seconds) | Keyword search only. The result is not cached. |
 | Reranker (error, or slower than 15 seconds) | The merged order is used |
 | Redis | Search still works, without the cache |
 
-A result is cached for 5 minutes. The cache key holds a version number for the workspace, and every indexed or deleted document raises it, so an old result is never shown after a change. Query vectors are cached for 1 hour. The code is in `Cortex/src/retrieval/application/query/hybrid_search.py`. Reasons and numbers: [ADR 0017](adr/0017-hybrid-search-and-rrf.md) and [ADR 0032](adr/0032-provider-recovery-halfvec-llm-reranker.md).
+A result is cached for 5 minutes. The cache key holds a version number for the workspace, and every indexed or deleted document raises it, so an old result is never shown after a change. Query vectors from OpenAI are cached for 1 hour; the local model is fast enough without a cache. The code is in `Cortex/src/retrieval/application/query/hybrid_search.py`. Reasons and numbers: [ADR 0017](adr/0017-hybrid-search-and-rrf.md) and [ADR 0032](adr/0032-provider-recovery-halfvec-llm-reranker.md).
 
 **Trade-off.** The reranker is a prompt to a general chat model, not a model trained for ranking. It costs one more model call for each search. In a small test of 2027-01-01 it was worth it: [ADR 0032](adr/0032-provider-recovery-halfvec-llm-reranker.md). The full comparison is described in [evaluation.md](evaluation.md) and has not been run yet.
 
@@ -187,7 +187,7 @@ An error always has this shape: `{"code": 404, "message": "Document not found.",
 ## Known limits
 
 - One server. A restart, a full disk or a lost server stops everything.
-- The free NVIDIA tier allows about 40 model requests a minute, for all users together. One question usually needs three or four calls: rewrite (only with history), embed, rerank, answer.
+- The free NVIDIA tier allows about 40 model requests a minute, for all users together. One question usually needs two or three calls: rewrite (only with history), rerank, answer.
 - No OCR and no page numbers in citations.
 - Keyword search uses English word rules. Other languages work less well.
 - No e-mail is sent. An admin copies invite and reset links by hand.

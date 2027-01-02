@@ -34,6 +34,10 @@ dependencies = [
     "arq>=0.25.0",
     "pgvector>=0.2.5",
     "openai>=1.0.0",
+    # The local embedding model (Docs/adr/0034).
+    "onnxruntime>=1.32.0",
+    "tokenizers>=1.0.0",
+    "huggingface-hub>=2.9.0",
     # Tracing, used only when OTEL_EXPORTER_OTLP_ENDPOINT is set (Docs/adr/0022).
     "opentelemetry-api>=1.27.0",
     "opentelemetry-sdk>=1.27.0",

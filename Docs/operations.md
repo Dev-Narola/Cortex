@@ -12,7 +12,7 @@ The repository is at `/opt/cortex`. Two settings files exist only on the server.
 
 | File | Holds |
 |---|---|
-| `Cortex/.env` | Settings and secrets of the app: `SECRET_KEY`, `DATABASE_URL`, `REDIS_URL`, `S3_BUCKET`, `LLM_PROVIDER`, `EMBEDDING_PROVIDER`, model API keys. Every setting and its default is in `Cortex/src/core/config.py` |
+| `Cortex/.env` | Settings and secrets of the app: `SECRET_KEY`, `DATABASE_URL`, `REDIS_URL`, `S3_BUCKET`, `LLM_PROVIDER`, model API keys. Every setting and its default is in `Cortex/src/core/config.py`. The compose file sets `EMBEDDING_PROVIDER` and `EMBEDDING_DIMENSIONS` and wins over this file |
 | `Cortex/docker/.env` | Values for the compose file: `POSTGRES_PASSWORD`, `NGINX_SITE`, `CORTEX_PUBLIC_HOST`. `deploy.sh` adds `CORTEX_IMAGE_TAG` and `RUN_DB_MIGRATIONS_ON_START` |
 
 The app refuses to start in production when `SECRET_KEY` is the default or shorter than 32 characters, when `DEBUG` is on, when `CORS_ALLOWED_ORIGINS` contains `*`, or when the API key of a chosen model provider is missing. A wrong setting then stops a deploy, and does not become a silent problem.
@@ -94,8 +94,8 @@ A failed run is the alarm: GitHub e-mails the repository owner. GitHub pauses sc
 | Documents stay `pending` | `docker logs cortex-worker`. Is the worker running? Then press retry on the document |
 | Documents stay in progress | They become `failed` 2 hours after the last attempt. Then retry |
 | Many model errors, or status 429 in the logs | The free tier allows about 40 requests a minute. Set `RERANKER_PROVIDER=identity` to save one call for each question |
-| Status 410 or "end of life" in the logs | NVIDIA switched a free model off. Choose another one from `https://integrate.api.nvidia.com/v1/models` that your account may use, change its name in `Cortex/src/core/config.py`, and deploy. `Cortex/.env` must not set `NVIDIA_MODEL` or `NVIDIA_EMBEDDING_MODEL`, or the old name wins. For an embedding model, also read [ADR 0032](adr/0032-provider-recovery-halfvec-llm-reranker.md) |
-| Status 400 with "DEGRADED" in the logs | The model is down at NVIDIA. If it is the embedding model, search uses only keywords and uploads get the status `failed` until it is back. Then run `docker exec cortex-worker python scripts/reembed.py`, which finishes them |
+| Status 410 or "end of life" in the logs | NVIDIA switched a free model off. Choose another one from `https://integrate.api.nvidia.com/v1/models` that your account may use, change its name in `Cortex/src/core/config.py`, and deploy. `Cortex/.env` must not set `NVIDIA_MODEL`, or the old name wins |
+| Status 400 with "DEGRADED" in the logs | The chat model is down at NVIDIA. Uploads and search still work, without ranking; chat does not. Wait, or choose another model as in the line above |
 | Documents stay in `embedding` after a change of the embedding model | `docker exec cortex-worker python scripts/reembed.py` puts them in the queue again. `--dry-run` only counts them |
 | The site is down after a deploy | Read the Deploy run on GitHub. The old version should be running |
 | The disk is full | `docker system df`, then `docker image prune -a`. **Never `docker compose down -v`: `-v` deletes the database** |
