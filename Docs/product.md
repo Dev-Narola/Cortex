@@ -25,7 +25,7 @@ Each team has its own workspace. Nothing is shared between workspaces.
 |---|---|
 | Sign up, invite people, four roles | Works. No e-mail is sent; an admin copies the link |
 | Upload PDF, DOCX, TXT and MD, or add a web page | Works. 10 MB at most, no scanned files |
-| Search by meaning and by word, together | Works. The quality has not been measured on the current questions |
+| Search by meaning and by word, together | Works. Measured without the ranking step; see [evaluation.md](evaluation.md) |
 | Chat with sources, word by word | Works |
 | Knowledge graph with a 3D view | Works. Reads only the first part of a long document |
 | Agents that search in several steps | Built and tested with a fake model. Not tried with a live model since the last big fix |

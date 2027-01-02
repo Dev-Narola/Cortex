@@ -42,7 +42,7 @@ The main path works: sign up, upload, search, chat with sources, graph, MCP, API
 - **One small server.** No load balancer and no second copy. A deploy is a short outage.
 - **A free model tier** with about 40 calls a minute for all users together. One question needs two or three.
 - **No OCR.** Scanned pages have no text and are refused. Citations show the passage, but not a page number.
-- **Search and answer quality have no published score yet.** The method is ready ([Docs/evaluation.md](Docs/evaluation.md)), but the full run on the present questions has not been done.
+- **Answers have no published score yet.** Search was measured without its ranking step; the full run has not been done ([Docs/evaluation.md](Docs/evaluation.md)).
 - **Agents** pass their tests with a fake model. They have not been run with a live model since the last big fix.
 - **No load test and no practised restore.**
 

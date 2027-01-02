@@ -61,7 +61,7 @@ A document, its chunks and their vectors belong together. In one database they a
 
 ## Record tables
 
-**`usage_events`**: one row for each model call, with tokens and cost ([ADR 0023](adr/0023-usage-events-and-cost-model.md)).
+**`usage_events`**: one row for each call to a model provider, with tokens and cost ([ADR 0023](adr/0023-usage-events-and-cost-model.md)).
 
 **`audit_log`**: who did what. Two triggers reject `UPDATE`, `DELETE` and `TRUNCATE`, so not even the application can change history. A side effect, on purpose: a workspace that has audit rows cannot be deleted, because deleting it would delete them. Set `is_active` to false instead.
 
@@ -92,9 +92,9 @@ The HNSW index covers all workspaces together, and the `tenant_id` filter runs a
 
 In production the API container runs `alembic upgrade head` when it starts. The worker does not, because two migrations at the same time could collide. CI runs every migration on a real PostgreSQL: up, four steps down, and up again.
 
-**Migrations must only add things.** A rollback of the code does not roll back the database, so old code must be able to use the newer schema. Remove a column in a later release, when no version still reads it.
+**Migrations must only add things.** A rollback of the code does not roll back the database, so old code must be able to use the newer schema. Remove a column in a later release, when no version still reads it. A change of the embedding model is the exception.
 
-Changing the embedding model is special: old and new vectors cannot be compared. It needs a migration that clears the vectors, and then `Cortex/scripts/reembed.py`. See [ADR 0032](adr/0032-provider-recovery-halfvec-llm-reranker.md).
+Changing the embedding model is special: old and new vectors cannot be compared. It needs a migration that clears the vectors, and then `Cortex/scripts/reembed.py`. Older code cannot use the new column, so after a rollback also run `alembic downgrade` to the revision before it. See [ADR 0032](adr/0032-provider-recovery-halfvec-llm-reranker.md).
 
 ## Connections
 

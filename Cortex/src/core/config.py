@@ -101,7 +101,7 @@ class Settings(BaseSettings):
     EMBEDDING_MAX_RETRIES: int = 3
     # For one search, retries included. After that it uses keywords only.
     QUERY_EMBEDDING_TIMEOUT: float = 5.0
-    # Query vectors only. One takes about 40 KB of the 64 MB that Redis shares
+    # Query vectors from OpenAI only. One takes about 8 KB of the 64 MB that Redis shares
     # with the job queue, and a full Redis refuses new jobs.
     EMBEDDING_CACHE_TTL_SECONDS: int = 60 * 60
 
@@ -133,6 +133,8 @@ def validate_runtime_settings(s: Settings = settings) -> None:
             f"EMBEDDING_DIMENSIONS={s.EMBEDDING_DIMENSIONS} but the embedding column is "
             f"halfvec({EMBEDDING_DIM}); vectors would be rejected. Fix the env or migrate."
         )
+    if s.EMBEDDING_PROVIDER.lower() not in {"local", "openai"}:
+        raise RuntimeError(f"EMBEDDING_PROVIDER={s.EMBEDDING_PROVIDER} is not supported: local or openai.")
     if s.ENVIRONMENT.lower() == "production":
         if s.SECRET_KEY == "change-me-in-development" or len(s.SECRET_KEY) < 32:
             raise RuntimeError("SECRET_KEY must be set to >= 32 random characters in production.")

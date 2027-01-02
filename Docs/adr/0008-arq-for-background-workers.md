@@ -11,7 +11,7 @@ Two choices: which library, and where the queue lives.
 
 ## Decision
 
-**arq** as the library. Jobs are normal `async` Python functions, like the rest of the code. Most of a job is waiting for the model API, and `async` code can wait for several things in one process.
+**arq** as the library. Jobs are normal `async` Python functions, like the rest of the code. Building the graph is mostly waiting for the model API, and `async` code can wait for several things in one process. Reading, cutting and embedding a file need the processor, so they run in threads.
 
 **Redis** as the queue. Cortex needs Redis anyway, for caches, rate limits and live messages.
 

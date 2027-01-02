@@ -65,7 +65,7 @@ Run the Deploy workflow by hand with an older commit, or run this on the server:
 bash /opt/cortex/Cortex/scripts/deploy.sh <older-commit>
 ```
 
-This brings back code and settings, **not the database**. It is safe because migrations only add things. The script asks the database for its version, and turns migrations off when the code does not know that version. If a migration damaged data, restore the backup that was made just before the deploy.
+This brings back code and settings, **not the database**. It is safe because migrations only add things, with one exception: **code from before 2027-01-02 cannot use today's vector column** (`w6_embedding_halfvec_384`). Search and uploads then fail, until you run `alembic downgrade w5_run_text_and_indexes` with the newer image. The script asks the database for its version, and turns migrations off when the code does not know that version. If a migration damaged data, restore the backup that was made just before the deploy.
 
 ## Watch it
 
@@ -96,7 +96,7 @@ A failed run is the alarm: GitHub e-mails the repository owner. GitHub pauses sc
 | Many model errors, or status 429 in the logs | The free tier allows about 40 requests a minute. Set `RERANKER_PROVIDER=identity` to save one call for each question |
 | Status 410 or "end of life" in the logs | NVIDIA switched a free model off. Choose another one from `https://integrate.api.nvidia.com/v1/models` that your account may use, change its name in `Cortex/src/core/config.py`, and deploy. `Cortex/.env` must not set `NVIDIA_MODEL`, or the old name wins |
 | Status 400 with "DEGRADED" in the logs | The chat model is down at NVIDIA. Uploads and search still work, without ranking; chat does not. Wait, or choose another model as in the line above |
-| Documents stay in `embedding` after a change of the embedding model | `docker exec cortex-worker python scripts/reembed.py` puts them in the queue again. `--dry-run` only counts them |
+| Documents are in `embedding` or `failed` after a change of the embedding model | `docker exec cortex-worker python scripts/reembed.py` puts them in the queue again. `--dry-run` only counts them |
 | The site is down after a deploy | Read the Deploy run on GitHub. The old version should be running |
 | The disk is full | `docker system df`, then `docker image prune -a`. **Never `docker compose down -v`: `-v` deletes the database** |
 | The certificate ends soon | `bash Cortex/scripts/tls.sh renew` |

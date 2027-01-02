@@ -22,8 +22,8 @@ WORKDIR /app
 COPY pyproject.toml README.md constraints.txt ./
 RUN pip install --no-cache-dir -c constraints.txt .
 
-# The embedding model (ADR-0034), made again only when this file changes. At run
-# time the app reads it from the image and never from the network.
+# The embedding model (ADR-0034), before the source so that a normal deploy does
+# not download it again. At run time the app never needs the network for it.
 ENV HF_HOME=/opt/models
 COPY src/embedding/infrastructure/providers/local.py /tmp/local.py
 RUN python /tmp/local.py && chmod -R a+rX /opt/models

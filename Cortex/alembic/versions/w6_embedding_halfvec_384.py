@@ -3,6 +3,8 @@
 NVIDIA's embedding models are down or closed, so the server now runs
 Snowflake/snowflake-arctic-embed-s itself. Vectors of two models cannot be
 compared: the old ones are cleared, and ``scripts/reembed.py`` makes new ones.
+Old chunks can be longer than this model reads, so it is better to process those
+documents again. Older code cannot use this column: after a rollback, downgrade.
 
 Revision ID: w6_embedding_halfvec_384
 Revises: w5_run_text_and_indexes

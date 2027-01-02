@@ -16,7 +16,7 @@ export function UsagePanel() {
     <div data-testid="usage-panel" className="space-y-5">
       <PageHeader
         title="Usage"
-        description="Cortex counts every call to a model. The cost is an estimate: a model without a known price counts as zero."
+        description="Cortex counts every call to a model provider. The cost is an estimate: a model without a known price counts as zero."
       />
       <UsageSummary />
       <UsageBreakdown />

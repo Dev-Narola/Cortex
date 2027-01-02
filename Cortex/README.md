@@ -22,7 +22,7 @@ uvicorn src.main:app --reload              # the API
 python -m arq src.worker.WorkerSettings    # the worker, in a second terminal
 ```
 
-Without the worker, uploaded documents stay `pending`.
+Without the worker, uploaded documents stay `pending`. The first document or search downloads the embedding model (34 MB).
 
 ## Folders
 

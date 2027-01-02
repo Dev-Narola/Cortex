@@ -10,6 +10,7 @@ from src.core.config import settings
 from src.core.logging import configure_logging
 from src.ingestion.workers.dependencies import get_db_session
 from src.ingestion.workers.tasks import (
+    EMBED_TIMEOUT_SECONDS,
     embed_chunks_task,
     fail_stuck_documents,
     ingest_document_task,
@@ -30,7 +31,7 @@ class WorkerSettings:
     # server.
     functions = [
         ingest_document_task,
-        embed_chunks_task,
+        func(embed_chunks_task, timeout=EMBED_TIMEOUT_SECONDS),
         # Up to 60 model calls in a row. Not longer: after a killed worker every
         # job waits for the largest of these limits before it runs again.
         func(graph_extraction_task, timeout=900),

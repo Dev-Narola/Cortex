@@ -49,7 +49,10 @@ DEFAULT_CHUNKING_CONFIG = ChunkingConfig(chunk_size=400, overlap=60)
 _BACKOFF_BASE_SECONDS: float = 5.0
 _BACKOFF_MAX_SECONDS: float = 300.0
 
-# All tries together take at most 40 minutes.
+# The local model needs about 0.2 s for a chunk, and a 10 MB text file has thousands.
+EMBED_TIMEOUT_SECONDS = 900
+
+# All tries of both jobs together take at most 80 minutes.
 # shortcut: a document that waits longer than this in a full queue also fails, raise it then.
 _STUCK_AFTER = timedelta(hours=2)
 
@@ -70,9 +73,9 @@ async def _status_changed(ten_id, doc_id, status: DocumentStatus) -> None:
         logger.warning("ingestion.status_publish_failed doc=%s error=%s", doc_id, exc)
 
 
-def _time_limit() -> asyncio.Timeout:
+def _time_limit(seconds: int = settings.ARQ_JOB_TIMEOUT_SECONDS) -> asyncio.Timeout:
     """End just before arq's own timeout, which would drop the job without a retry."""
-    return asyncio.timeout(max(1, settings.ARQ_JOB_TIMEOUT_SECONDS - 15))
+    return asyncio.timeout(max(1, seconds - 15))
 
 
 async def _enqueue_embedding(ctx: dict, *, document_id: str, tenant_id: str) -> None:
@@ -383,7 +386,7 @@ async def embed_chunks_task(
         )
 
         try:
-            async with _time_limit():
+            async with _time_limit(EMBED_TIMEOUT_SECONDS):
                 embedded_count = await service.embed_document(doc_id, tenant_id=ten_id)
         except (TransientEmbeddingError, TimeoutError) as exc:
             raise TransientWorkerError(

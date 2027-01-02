@@ -13,7 +13,7 @@ When a chat model disappears, we change a name. When an embedding model disappea
 
 Cortex runs `Snowflake/snowflake-arctic-embed-s` itself, on the processor of the server. It is a small open model (Apache 2.0) that gives vectors with 384 numbers. The Docker build downloads one fixed version of it from Hugging Face into the image. After that, no network is needed.
 
-The API and the worker each load it on first use. The code is in `Cortex/src/embedding/infrastructure/providers/local.py`. `EMBEDDING_PROVIDER=openai` still works for a server without enough memory.
+The API and the worker each load it on first use. The code is in `Cortex/src/embedding/infrastructure/providers/local.py`. OpenAI is still possible, for a server without enough memory: set `EMBEDDING_PROVIDER` to `openai` in `Cortex/docker/docker-compose.prod.yml`, which wins over `Cortex/.env`.
 
 **Documents are cut smaller.** The model reads at most 512 tokens and ignores the rest. So chunks went from 1,000 to 400 tokens; see [ADR 0012](0012-chunking-strategy.md).
 
@@ -34,6 +34,7 @@ The first two differ by two questions, which means nothing in a test of this siz
 - No key, no cost, no request limit, and nobody can switch it off. Passages no longer leave the server to be embedded. They still go to the chat model.
 - **It is a small model.** Large ones understand more. We could not compare it with NVIDIA's, because that one was down.
 - It was trained mainly on English. Search by meaning is weaker in other languages.
-- The server does the work. A document with 300 chunks takes about a minute.
+- The server does the work. A document with 300 chunks takes about a minute, and two documents at once take twice as long. One try may take 15 minutes and the next one continues where it stopped, so the largest text file (10 MB) needs two.
+- Documents from before this change have chunks that are too long for this model. Process them again, not only their vectors.
 - The knowledge graph reads the first 30 chunks. They are smaller now, so it covers less of a long document.
 - OpenAI's `text-embedding-3-large` can be asked for 384 numbers, so it fits the same column. The vectors must still be made again.

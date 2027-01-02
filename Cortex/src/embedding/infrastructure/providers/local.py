@@ -18,7 +18,7 @@ _MAX_TOKENS = 512
 _QUESTION = "Represent this sentence for searching relevant passages: "
 _TEXTS_AT_ONCE = 4  # more needs more memory and is not faster
 
-# One text at a time per process: two at once need twice the memory.
+# One batch at a time per process: two at once need twice the memory.
 _lock = threading.Lock()
 
 
