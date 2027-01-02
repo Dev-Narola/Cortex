@@ -106,7 +106,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      COMPOSE_FILE: Cortex/docker/docker-compose.prod.yml
+      COMPOSE_FILE: Cortex/docker/docker-compose.prod.yml:Cortex/docker/ci-ports.yml
       CORTEX_IMAGE_TAG: ci
       CORTEX_PUBLIC_HOST: localhost
       NGINX_SITE: tls
@@ -122,6 +122,10 @@ jobs:
             DATABASE_URL=postgresql+psycopg://cortex:ci@postgres:5432/cortex \
             REDIS_URL=redis://redis:6379/0 \
             S3_BUCKET=ci LLM_PROVIDER=nvidia NVIDIA_API_KEY=ci > Cortex/.env
+          # Some of GitHub's machines have their own proxy on 127.0.0.2:443, so 0.0.0.0:443
+          # is not free there (actions/runner-images#15496).
+          echo 'services: {nginx: {ports: !override ["127.0.0.1:80:80", "127.0.0.1:443:443"]}}' \
+            > Cortex/docker/ci-ports.yml
           cert=/opt/cortex/letsencrypt/live/localhost
           sudo install -d -o "$USER" "$cert"
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
@@ -152,4 +156,4 @@ jobs:
           grep -q 429 codes.txt
       - name: Container logs
         if: failure()
-        run: docker compose ps -a; docker compose logs --tail 40
+        run: docker compose ps -a; sudo ss -ltnp 'sport = :443'; docker compose logs --tail 40
